@@ -9,17 +9,19 @@ import { createPost } from '../post.js';
 import { createDressing } from './dressing.js';
 import { woodTex, snowBlockTex, pineTex, barkTex, createAO, snowballTex, podiumTex, stoneTex, bermGeometry } from '../paint.js';
 import { sfx } from '../audio.js';
+import { slot } from '../texslots.js';
+import { heightAt, gradAt, gullyZ, hillK, GULLY, HILL, BELL, ICE_SEG_LEN } from './terrain.js';
 
 export const TEAMS = [
   { name: 'Blizzards', color: 0x2f6bff, css: '#2f6bff', dark: '#1b3fb0' },
   { name: 'Sunbursts', color: 0xff8a1e, css: '#ff8a1e', dark: '#d9530f' },
 ];
-const ICE_LEN = (ARENA.hz * 2) / ICE_SEGS;
 const CRIT_SCALE = 1.9;
 const LIGHT = { key: +(new URLSearchParams(location.search).get('key') || 2.8), hemi: +(new URLSearchParams(location.search).get('hemi') || 1.2) }; // critters are drawn bigger than their collision size, party-game style
 const POD = { x: -36, z: -2 }; // results podium, in a flat clearing west of the arena
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAng = (a, b, t) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * t; };
+const PITCH = +(new URLSearchParams(location.search).get('pitch') || 0.26);
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1000);
 
 export function createView(canvas, labelRoot) {
@@ -38,9 +40,9 @@ export function createView(canvas, labelRoot) {
   scene.fog = new THREE.Fog(0xcbe5ff, 85, 210);
   void RoomEnvironment;
 
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 900);
+  const camera = new THREE.PerspectiveCamera(+(new URLSearchParams(location.search).get('fov') || 44), 1, 0.1, 900);
   const post = createPost(renderer, scene, camera, { enabled: !/[?&]post=0/.test(location.search) });
-  post.set({ bloom: 0.3, bloomRadius: 0.4, bloomThreshold: 0.93, saturation: 1.12, contrast: 1.1, shadowTint: [0.0, 0.0, 0.02], vignette: 0.08 });
+  post.set({ bloom: 0, bloomRadius: 0.4, bloomThreshold: 0.95, saturation: 1.05, contrast: 1.04, shadowTint: [0.0, 0.0, 0.0], vignette: 0 }); // era look: no bloom, almost no grade
   const fx = createFx(scene);
 
   // ---------------------------------------------------------------- sky
@@ -62,7 +64,7 @@ export function createView(canvas, labelRoot) {
   Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 26, bottom: -24, near: 5, far: 100 });
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02; sun.shadow.radius = 3;
   scene.add(sun);
-  const rim = new THREE.DirectionalLight(0xcfe6ff, 0.65);
+  const rim = new THREE.DirectionalLight(0xcfe6ff, 0); // era look: plain two-light setup, no rim
   rim.position.set(8, 20, -30);
   scene.add(rim);
   // a sun disc that appears in the sun phase
@@ -71,109 +73,139 @@ export function createView(canvas, labelRoot) {
   scene.add(sunGlow);
 
   // ---------------------------------------------------------------- materials
-  const snowTex = makeSnowTexture();
+  const snowTex = slot('snow', makeSnowTexture());
   const MAT = {
     snow: new THREE.MeshLambertMaterial({ color: 0xffffff, map: snowTex, vertexColors: true }),
-    berm: new THREE.MeshLambertMaterial({ color: 0xffffff, map: (() => { const t = snowTex.clone(); t.repeat.set(0.45, 0.5); t.needsUpdate = true; return t; })(), vertexColors: true }),
-    bank: new THREE.MeshPhysicalMaterial({ color: 0xe9f0fc, roughness: 0.75, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xcfe3ff) }),
-    brick: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: snowBlockTex(), roughness: 0.6, clearcoat: 0.25, clearcoatRoughness: 0.35, sheen: 0.4, sheenColor: new THREE.Color(0xcfe3ff) }),
-    ball: new THREE.MeshPhysicalMaterial({ color: 0xc4d0ea, map: snowballTex(), roughness: 0.85, sheen: 0.3, sheenColor: new THREE.Color(0xcfe3ff) }),
-    trunk: new THREE.MeshStandardMaterial({ color: 0xffffff, map: barkTex(), roughness: 0.85 }),
-    pine: [3, 6].map((sd) => new THREE.MeshStandardMaterial({ color: 0xffffff, map: pineTex(sd), roughness: 0.8, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide })),
-    ice: new THREE.MeshPhongMaterial({ color: 0xd2e8f8, map: makeIceTexture(), shininess: 120, specular: 0xcfefff, envMap: makeSkyEquirect(), combine: THREE.MixOperation, reflectivity: 0.22 }),
-    water: new THREE.MeshPhysicalMaterial({ color: 0x2c74c9, roughness: 0.08, clearcoat: 1, transparent: true, opacity: 0.92 }),
-    bed: new THREE.MeshStandardMaterial({ color: 0x1c4f9a, roughness: 1 }),
-    gold: new THREE.MeshPhysicalMaterial({ color: 0xffcc33, metalness: 0.6, roughness: 0.25, clearcoat: 1 }),
-    wood: new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: woodTex(0x9a6438, 5), roughness: 0.55, clearcoat: 0.35 }),
+    berm: new THREE.MeshLambertMaterial({ color: 0xffffff, map: (() => { const t = snowTex.clone(); t.repeat.set(0.45, 0.5); t.needsUpdate = true; t.userData = { onImage: () => t.repeat.set(0.9, 1.0) }; return slot('snow', t); })(), vertexColors: true }),
+    bank: new THREE.MeshLambertMaterial({ color: 0xe9f0fc }),
+    brick: new THREE.MeshLambertMaterial({ color: 0xffffff, map: slot('fortbricks', snowBlockTex()) }),
+    ball: new THREE.MeshLambertMaterial({ color: 0xe2e9f7, map: snowballTex() }),
+    trunk: new THREE.MeshLambertMaterial({ color: 0xffffff, map: slot('bark', barkTex()) }),
+    pine: [3, 6].map((sd) => new THREE.MeshLambertMaterial({ color: 0xffffff, map: pineTex(sd), alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide })),
+    ice: new THREE.MeshPhongMaterial({ color: 0xd2e8f8, map: (() => { const t = slot('ice', makeIceTexture()); t.userData.onImage = () => t.repeat.set(1, 7.5); return t; })(), shininess: 40, specular: 0x3a4a5a }),
+    water: new THREE.MeshPhongMaterial({ color: 0x2c74c9, shininess: 60, specular: 0x445566 }),
+    bed: new THREE.MeshLambertMaterial({ color: 0x1c4f9a }),
+    gold: new THREE.MeshPhongMaterial({ color: 0xffcc33, shininess: 60, specular: 0x886622 }),
+    wood: new THREE.MeshLambertMaterial({ color: 0xffffff, map: slot('post', woodTex(0x9a6438, 5)) }),
     mountain: new THREE.MeshStandardMaterial({ color: 0x7f97c9, roughness: 1, flatShading: true }),
     mountainSnow: new THREE.MeshStandardMaterial({ color: 0xf5f9ff, roughness: 0.9, flatShading: true }),
   };
-  const teamMat = TEAMS.map((t) => new THREE.MeshPhysicalMaterial({ color: t.color, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15 }));
-  for (const m of [MAT.water, MAT.ball, MAT.gold, ...teamMat]) { m.envMap = ENV; m.envMapIntensity = 0.5; }
-  MAT.brick.envMap = ENV; MAT.brick.envMapIntensity = 0.25;
+  const teamMat = TEAMS.map((t) => new THREE.MeshPhongMaterial({ color: t.color, shininess: 28, specular: 0x303038 }));
 
-  // ---------------------------------------------------------------- ground & creek
+  // ---------------------------------------------------------------- ground: Lookout Hill and its sled gullies
   const world = new THREE.Group(); scene.add(world);
-  for (const side of [-1, 1]) {
-    const w = 180, geo = new THREE.PlaneGeometry(w, 260, 120, 170);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    const cols = [], vc = new THREE.Color(), cMid = new THREE.Color(0xdce8fa), cEdge = new THREE.Color(0xa9c0ec), cBank = new THREE.Color(0x7e98d6), cWarm = new THREE.Color(0xfff3e6), cDip = new THREE.Color(0xc6d6f2);
+  const AX = ARENA.hx + 4, AZ = ARENA.hz + 5; // the fine arena mesh covers this; the coarse outer ground sinks under it
+  const cMid = new THREE.Color(0xdce8fa), cEdge = new THREE.Color(0xa9c0ec), cBank = new THREE.Color(0x8fa8dc), cWarm = new THREE.Color(0xfff3e6), cDip = new THREE.Color(0xc6d6f2), cTop = new THREE.Color(0xfff7ec);
+  const vc = new THREE.Color();
+  function groundColour(x, z) {
+    const ex = Math.abs(x) / ARENA.hx, ez = Math.abs(z) / ARENA.hz;
+    const edge = Math.min(1, Math.max(0, Math.max(ex, ez) - 0.55) / 0.6);
+    const inArena = Math.abs(x) <= ARENA.hx + 1 && Math.abs(z) <= ARENA.hz + 1;
+    vc.setHex(0xf2f6ff).lerp(cMid, Math.min(1, edge * 1.6)).lerp(cEdge, Math.max(0, edge - 0.45) / 0.55);
+    if (!inArena) vc.setHex(0xe6eefb);
+    // sunlit hilltop, blue-grey gully banks
+    const hk = hillK(x, z);
+    if (hk < 1) vc.lerp(cTop, (1 - hk) * 0.45);
+    if (Math.abs(x) < GULLY.x0 + GULLY.fade) for (const sg of [-1, 1]) {
+      const d = Math.abs(z - gullyZ(x, sg));
+      if (d < GULLY.half + 0.6) vc.lerp(cBank, Math.min(1, (GULLY.half + 0.6 - d) / 1.4) * 0.5 * Math.min(1, (GULLY.x0 + GULLY.fade - Math.abs(x)) / GULLY.fade));
+    }
+    const pv = Math.sin(x * 0.55 + 1.3) * Math.cos(z * 0.6 - 0.7) + 0.5 * Math.sin(x * 0.23 - z * 0.31);
+    if (pv > 0.35) vc.lerp(cWarm, Math.min(1, (pv - 0.3) * 1.4) * 0.9); else if (pv < -0.4) vc.lerp(cDip, Math.min(1, (-pv - 0.4) * 1.4) * 0.75);
+    const n = (Math.sin(x * 0.7 + z * 0.3) + Math.sin(z * 0.9 - x * 0.4)) * 0.012;
+    return [vc.r + n, vc.g + n, vc.b + n];
+  }
+  // extra depth hidden under the ice, so open water shows when a segment breaks
+  function underIce(x, z) {
+    const fx = Math.min(1, Math.max(0, (GULLY.ice + 0.3 - Math.abs(x)) / 0.3));
+    if (fx <= 0) return 0;
+    let u = 0;
+    for (const sg of [-1, 1]) { const d = Math.abs(z - gullyZ(x, sg)); u = Math.max(u, Math.min(1, Math.max(0, (GULLY.flat + 0.1 - d) / 0.15))); }
+    return 0.6 * u * fx;
+  }
+  function groundMesh(w, h, nx, nz, yAt) {
+    const geo = new THREE.PlaneGeometry(w, h, nx, nz); geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, uv = geo.attributes.uv, cols = [];
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, yAt(x, z)); uv.setXY(i, x / 5, -z / 5); }
+    geo.computeVertexNormals();
+    // bake slope shading into the vertex colours (era style): faces turned from the sun go cool blue
+    const nr = geo.attributes.normal, L = new THREE.Vector3(-0.45, 0.75, 0.48).normalize(), cool = new THREE.Color(0x9fb4e4);
     for (let i = 0; i < pos.count; i++) {
-      const lx = pos.getX(i), z = pos.getZ(i);
-      const x = side * (CREEK_HALF + w / 2) + lx;
-      const ax = Math.abs(x) - (ARENA.hx + 12), az = Math.max(z - (ARENA.hz + 8), -(z + ARENA.hz + 15));
-      const out = Math.max(ax, az, 0);
-      let y = 0;
-      if (out > 0) y = Math.min(1, out / 25) * (2.5 + Math.sin(x * 0.11) * 2.2 + Math.cos(z * 0.09 + x * 0.05) * 2.4 + Math.sin(x * 0.31 + z * 0.27) * 0.8);
-      y *= podFlat(x, z);
-      if (Math.abs(x) < CREEK_HALF + 0.05) y = -0.05;
-      pos.setY(i, Math.max(0, y));
-      // painted vertex colour: bright centre, bluer toward the edges, blue-grey band along the creek
-      const ex = Math.max(0, Math.abs(x) / ARENA.hx), ez = Math.max(0, Math.abs(z) / ARENA.hz);
-      const edge = Math.min(1, Math.max(0, Math.max(ex, ez) - 0.55) / 0.6);
-      const bank = Math.max(0, 1 - (Math.abs(x) - CREEK_HALF) / 1.6);
-      const inArena = Math.abs(x) <= ARENA.hx + 1 && Math.abs(z) <= ARENA.hz + 1;
-      vc.setHex(0xf2f6ff).lerp(cMid, Math.min(1, edge * 1.6)).lerp(cEdge, Math.max(0, edge - 0.45) / 0.55);
-      if (!inArena) vc.setHex(0xe6eefb);
-      vc.lerp(cBank, Math.min(1, bank) * 0.55);
-      const n = (Math.sin(x * 0.7 + z * 0.3) + Math.sin(z * 0.9 - x * 0.4)) * 0.012;
-      // large painted patches: warm sunny bumps and cooler dips every ~10 units
-      const pv = Math.sin(x * 0.55 + 1.3) * Math.cos(z * 0.6 - 0.7) + 0.5 * Math.sin(x * 0.23 - z * 0.31);
-      if (pv > 0.35) vc.lerp(cWarm, Math.min(1, (pv - 0.3) * 1.4) * 0.9); else if (pv < -0.4) vc.lerp(cDip, Math.min(1, (-pv - 0.4) * 1.4) * 0.75);
-      cols.push(vc.r + n, vc.g + n, vc.b + n);
+      const [r, g, b] = groundColour(pos.getX(i), pos.getZ(i));
+      const lit = nr.getX(i) * L.x + nr.getY(i) * L.y + nr.getZ(i) * L.z, k = Math.min(1, Math.max(0, (0.9 - lit) * 2.2));
+      vc.setRGB(r, g, b).lerp(cool, k * 0.85);
+      cols.push(vc.r, vc.g, vc.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    geo.computeVertexNormals();
-    const g = new THREE.Mesh(geo, MAT.snow);
-    g.position.x = side * (CREEK_HALF + w / 2);
-    g.receiveShadow = true;
-    world.add(g);
+    const m = new THREE.Mesh(geo, MAT.snow); m.receiveShadow = true; world.add(m); return m;
   }
-  snowTex.repeat.set(17, 24);
-  // creek: bed, water, trench walls, and a long frozen river beyond the arena
-  const creekLen = 260;
-  const bed = new THREE.Mesh(new THREE.PlaneGeometry(CREEK_HALF * 2, creekLen), MAT.bed); bed.rotation.x = -Math.PI / 2; bed.position.y = -0.9; world.add(bed);
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(CREEK_HALF * 2, creekLen, 4, 120), MAT.water); water.rotation.x = -Math.PI / 2; water.position.y = -0.32; water.receiveShadow = true; world.add(water);
-  for (const s of [-1, 1]) {
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(creekLen, 0.95), MAT.bank);
-    wall.rotation.y = s * Math.PI / 2; wall.position.set(s * CREEK_HALF, -0.45, 0); world.add(wall);
-    // rounded lip along each bank
-    const lip = new THREE.Mesh(bermGeometry([s * (CREEK_HALF + 0.12), -70], [s * (CREEK_HALF + 0.12), 70], { r: 0.42, flat: 0.75, seed: 40 + s, wobble: 0.3, base: 0x8ea6dc, sink: 0.05 }), MAT.berm);
-    lip.receiveShadow = true; lip.castShadow = true; world.add(lip);
-  }
-  const iceGeo = new THREE.BoxGeometry(CREEK_HALF * 2 - 0.02, 0.16, ICE_LEN);
-  // creek UVs from world position, so every ice piece samples one continuous painted strip
-  function worldUV(geo, zc) {
-    const p = geo.attributes.position, uv = geo.attributes.uv;
-    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / (CREEK_HALF * 2) + 0.5, -(p.getZ(i) + zc) / 24);
-    uv.needsUpdate = true; return geo;
+  groundMesh(360, 260, 220, 170, (x, z) => (Math.abs(x) < AX - 1.6 && Math.abs(z) < AZ - 1.6 ? -2.5 : groundY(x, z)));
+  groundMesh(AX * 2, AZ * 2, Math.round(AX * 8), Math.round(AZ * 8), (x, z) => heightAt(x, z) - underIce(x, z));
+  snowTex.repeat.set(1, 1);
+
+  // icy gully floors: one ribbon per segment, following the gully's curve, with water underneath
+  function ribbon(sg, x0, x1, half, dy, vAt) {
+    const n = Math.ceil((x1 - x0) / 0.25), pos = [], uv = [], idx = [];
+    for (let i = 0; i <= n; i++) {
+      const x = x0 + ((x1 - x0) * i) / n, zc = gullyZ(x, sg), y = heightAt(x, zc) + dy;
+      for (let j = 0; j <= 4; j++) { const t = j / 4; pos.push(x, y, zc + (t - 0.5) * 2 * half); uv.push(t, vAt(x)); }
+    }
+    for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) { const a = i * 5 + j, b = a + 5; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx); geo.computeVertexNormals(); return geo;
   }
   const crackTex = makeCrackTexture();
   const ice = [];
-  for (let k = 0; k < ICE_SEGS; k++) {
-    const z = -ARENA.hz + ICE_LEN * (k + 0.5);
-    const m = new THREE.Mesh(worldUV(iceGeo.clone(), z), MAT.ice); m.position.set(0, -0.06, z); m.receiveShadow = true; world.add(m);
-    const crack = new THREE.Mesh(new THREE.PlaneGeometry(CREEK_HALF * 2 - 0.1, ICE_LEN - 0.1), new THREE.MeshBasicMaterial({ map: crackTex, transparent: true, opacity: 0, depthWrite: false }));
-    crack.rotation.x = -Math.PI / 2; crack.rotation.z = k * 1.3; crack.position.set(0, 0.035, z); world.add(crack);
-    const shards = new THREE.Group(); shards.visible = false; world.add(shards);
+  for (const sg of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const x0 = -GULLY.ice + ICE_SEG_LEN * k, x1 = x0 + ICE_SEG_LEN, xc = (x0 + x1) / 2, zc = gullyZ(xc, sg), yc = heightAt(xc, zc);
+    const m = new THREE.Mesh(ribbon(sg, x0 + 0.02, x1 - 0.02, GULLY.flat + 0.12, 0.035, (x) => -(x + GULLY.ice) / 24), MAT.ice); m.receiveShadow = true; world.add(m);
+    const water = new THREE.Mesh(ribbon(sg, x0, x1, GULLY.flat + 0.05, -0.3, (x) => x / 8), MAT.water); world.add(water);
+    const crack = new THREE.Mesh(ribbon(sg, x0 + 0.1, x1 - 0.1, GULLY.flat, 0.05, (x) => (x - x0) / ICE_SEG_LEN), new THREE.MeshBasicMaterial({ map: crackTex, transparent: true, opacity: 0, depthWrite: false }));
+    world.add(crack);
+    const shards = new THREE.Group(); shards.visible = false; shards.position.set(xc, yc, zc); world.add(shards);
     for (let j = 0; j < 5; j++) {
       const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.35 + Math.random() * 0.3, 0.35, 0.12, 5), MAT.ice);
-      sh.position.set((Math.random() - 0.5) * 2.2, -0.28, z + (Math.random() - 0.5) * 3); sh.rotation.y = Math.random() * 6;
+      const ox = (Math.random() - 0.5) * 6; sh.position.set(ox, -0.28, gullyZ(xc + ox, sg) - zc + (Math.random() - 0.5) * 0.8); sh.rotation.y = Math.random() * 6;
       sh.userData.phase = Math.random() * 6; shards.add(sh);
     }
-    ice.push({ m, crack, shards, z, state: 0 });
+    ice.push({ m, crack, shards, x: xc, y: yc, z: zc, state: 0 });
   }
-  // frozen river outside the arena
-  for (const [z0, z1] of [[-130, -ARENA.hz], [ARENA.hz, 130]]) {
-    const len = z1 - z0;
-    const m = new THREE.Mesh(worldUV(new THREE.BoxGeometry(CREEK_HALF * 2, 0.16, len), (z0 + z1) / 2), MAT.ice); m.position.set(0, -0.06, (z0 + z1) / 2); world.add(m);
+
+  // ---------------------------------------------------------------- the bell tower on the hilltop
+  const bellTower = new THREE.Group(); bellTower.position.set(BELL.x, heightAt(BELL.x, BELL.z) - 0.05, BELL.z); world.add(bellTower);
+  const bellMats = [];
+  let bellMesh, bellK = 0, powderK = 0;
+  {
+    const postGeo = new THREE.CylinderGeometry(0.11, 0.14, 3.3, 8);
+    for (const [px, pz] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) { const m = new THREE.Mesh(postGeo, MAT.wood); m.position.set(px, 1.65, pz); m.rotation.set(-pz * 0.05, 0, px * 0.05); bellTower.add(m); }
+    for (const sz of [-1, 1]) { const beam = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.18), MAT.wood); beam.position.set(0, 3.2, sz * 0.8); bellTower.add(beam); }
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0xb8432f });
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.6, 1.1, 4), roofMat); roof.position.y = 3.85; roof.rotation.y = Math.PI / 4; bellTower.add(roof);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.75, 4), MAT.bank); cap.position.y = 4.12; cap.rotation.y = Math.PI / 4; bellTower.add(cap);
+    const pivot = new THREE.Group(); pivot.position.y = 3.15; bellTower.add(pivot);
+    const prof = [[0, -0.95], [0.55, -0.95], [0.5, -0.8], [0.36, -0.45], [0.3, -0.1], [0.18, 0], [0, 0.02]].map(([x, y]) => new THREE.Vector2(x, y));
+    bellMesh = new THREE.Mesh(new THREE.LatheGeometry(prof, 20), new THREE.MeshPhongMaterial({ color: 0xd9a441, shininess: 50, specular: 0x665522, side: THREE.DoubleSide }));
+    pivot.add(bellMesh); bellTower.userData.pivot = pivot;
+    bellTower.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material = o.material.clone(); bellMats.push(o.material); } });
   }
+  // deep powder that piles on the hilltop after the bell rings
+  const powder = (() => {
+    const rx = HILL.rx * BELL.powderR, rz = HILL.rz * BELL.powderR, geo = new THREE.CircleGeometry(1, 48, 0, Math.PI * 2);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const ux = pos.getX(i), uz = pos.getZ(i), r = Math.hypot(ux, uz), x = ux * rx, z = uz * rz;
+      pos.setXYZ(i, x, heightAt(x, z) + 0.02 + (1 - r * r) * (0.3 + 0.08 * Math.sin(x * 2.1) * Math.cos(z * 2.7)), z);
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0 })); m.visible = false; m.receiveShadow = true; world.add(m); return m;
+  })();
 
   // arena border: continuous sculpted snow berms
   {
-    const X = ARENA.hx + 1.1, Zf = -ARENA.hz - 1.1, Zn = ARENA.hz + 1.2, cg = CREEK_HALF + 0.9;
-    const runs = [[[-X - 1, Zf], [-cg, Zf]], [[cg, Zf], [X + 1, Zf]], [[-X - 1, Zn], [-cg, Zn]], [[cg, Zn], [X + 1, Zn]], [[-X, Zf - 1], [-X, Zn + 1]], [[X, Zf - 1], [X, Zn + 1]]];
+    const X = ARENA.hx + 1.1, Zf = -ARENA.hz - 1.1, Zn = ARENA.hz + 1.2;
+    const runs = [[[-X - 1, Zf], [0, Zf]], [[0, Zf], [X + 1, Zf]], [[-X - 1, Zn], [0, Zn]], [[0, Zn], [X + 1, Zn]], [[-X, Zf - 1], [-X, Zn + 1]], [[X, Zf - 1], [X, Zn + 1]]];
     runs.forEach(([a, b], k) => {
       const m = new THREE.Mesh(bermGeometry(a, b, { r: 1.05, flat: 0.62, seed: k + 1, wobble: 0.22 }), MAT.berm);
       m.castShadow = true; m.receiveShadow = true; world.add(m);
@@ -200,6 +232,7 @@ export function createView(canvas, labelRoot) {
     g.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); mats.push(m.material); } });
     world.add(g); return { t, mats, k: 1 };
   });
+  fieldTrees.push({ t: { x: BELL.x, z: BELL.z }, mats: bellMats, k: 1 }); // the bell tower fades too when someone is behind it
   // forest outside the arena
   const rng = mulberry(7);
   for (let i = 0; i < (isMobile ? 70 : 110); i++) {
@@ -215,7 +248,7 @@ export function createView(canvas, labelRoot) {
       const side = br() < 0.5 ? -1 : 1, x = side * (2.5 + br() * 30), z = -24.5 - br() * 9;
       if (Math.abs(x) < 9.5 && z > -27.5) continue;
       if (Math.abs(x) < CREEK_HALF + 2) continue;
-      const tr = pine(x, z, 1.3 + br() * 1.1); tr.position.y = groundY(x, z) - 0.2; tr.rotation.y = br() * 6; world.add(tr);
+      const tr = pine(x, z, 0.9 + br() * 0.6); tr.position.y = groundY(x, z) - 0.2; tr.rotation.y = br() * 6; world.add(tr);
       tr.traverse((m) => { if (m.isMesh) m.castShadow = false; });
     }
   }
@@ -268,7 +301,7 @@ export function createView(canvas, labelRoot) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 12), MAT.wood); pole.position.y = 1.9; pole.castShadow = true; flagG.add(pole);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 10), MAT.gold); knob.position.y = 3.85; flagG.add(knob);
     const clothGeo = new THREE.PlaneGeometry(1.7, 1.05, 14, 6);
-    const cloth = new THREE.Mesh(clothGeo, new THREE.MeshPhysicalMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide, roughness: 0.55, sheen: 0.6, clearcoat: 0.2 }));
+    const cloth = new THREE.Mesh(clothGeo, new THREE.MeshLambertMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide }));
     cloth.position.set(0.86, 3.2, 0); cloth.castShadow = true; flagG.add(cloth);
     if (t === 1) flagG.rotation.y = Math.PI;
     const emblem = new THREE.Mesh(new THREE.CircleGeometry(0.26, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })); emblem.position.set(0.86, 3.2, 0.02); flagG.add(emblem);
@@ -312,7 +345,7 @@ export function createView(canvas, labelRoot) {
     const carry = new THREE.Mesh(ballGeo, MAT.ball.clone()); carry.castShadow = true; carry.visible = false; world.add(carry);
     const carrySh = new THREE.Mesh(shadowGeo, shadowMat); carrySh.rotation.x = -Math.PI / 2; carrySh.visible = false; world.add(carrySh);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 0.88, 40), new THREE.MeshBasicMaterial({ color: TEAMS[p.team].color, transparent: true, opacity: 0.85, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; cr.root.add(ring);
+    ring.scale.setScalar(CRIT_SCALE); world.add(ring); // a world-space ring so it can lie flat on slopes
     const cube = new THREE.Mesh(new RoundedBoxGeometry(1.6, 1.8, 1.6, 3, 0.25), new THREE.MeshPhysicalMaterial({ color: 0xbfeeff, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.55, depthWrite: false }));
     cube.position.y = 0.9; cube.visible = false; cr.root.add(cube);
     const snowman = new THREE.Group(); snowman.visible = false; cr.root.add(snowman);
@@ -329,7 +362,7 @@ export function createView(canvas, labelRoot) {
   }
 
   function clearPlayers() {
-    for (const e of players) { world.remove(e.cr.root); world.remove(e.carry); world.remove(e.carrySh); e.label.remove(); }
+    for (const e of players) { world.remove(e.cr.root); world.remove(e.carry); world.remove(e.carrySh); world.remove(e.ring); e.label.remove(); }
     players.length = 0;
     for (const b of balls.values()) { world.remove(b.m); world.remove(b.sh); if (b.mk) world.remove(b.mk); }
     balls.clear();
@@ -343,6 +376,7 @@ export function createView(canvas, labelRoot) {
 
   // ---------------------------------------------------------------- events
   function handleEvent(e, snap) {
+    const gy = e.x != null && e.z != null ? heightAt(e.x, e.z) : 0;
     switch (e.type) {
       case 'throw': {
         sfx(e.kind === 'medium' ? 'lob' : 'throw');
@@ -354,17 +388,17 @@ export function createView(canvas, labelRoot) {
         const big = e.kind === 'medium';
         sfx('splat', big ? 1.2 : 0.8);
         fx.burst(e.x, Math.max(0.2, e.y), e.z, { n: big ? 22 : 12, color: [0xffffff, 0xeaf4ff, 0xd8ecff], speed: big ? 6 : 4, up: big ? 6 : 4, size: big ? 0.16 : 0.11 });
-        if (e.ground) fx.ring(e.x, e.z, { size: big ? 1.6 : 0.9, life: 0.3 });
-        if (e.ground && big) fx.burst(e.x, 0.1, e.z, { n: 10, color: 0xffffff, speed: 7, up: 1.5, size: 0.2, spread: 1.3 });
+        if (e.ground) fx.ring(e.x, e.z, { size: big ? 1.6 : 0.9, life: 0.3, y: e.y + 0.06 });
+        if (e.ground && big) fx.burst(e.x, e.y + 0.1, e.z, { n: 10, color: 0xffffff, speed: 7, up: 1.5, size: 0.2, spread: 1.3 });
         break;
       }
       case 'hitPlayer': {
         sfx('hit'); sfx(e.kind === 'large' ? 'snowman' : 'freeze');
         shake = Math.max(shake, e.kind === 'large' ? 0.45 : 0.25);
-        fx.sparkle(e.x, 1.2, e.z, { n: 14, color: 0xaee8ff, speed: 5 });
-        fx.sparkle(e.x, 1.6, e.z, { n: 7, color: 0xfff3a0, speed: 2.5, size: 1.1, life: 0.5 });
-        fx.ring(e.x, e.z, { size: 2.6, life: 0.55 });
-        fx.burst(e.x, 1, e.z, { n: 16, color: [0xffffff, 0xcdeeff], speed: 5, up: 5, size: 0.13 });
+        fx.sparkle(e.x, gy + 1.2, e.z, { n: 14, color: 0xaee8ff, speed: 5 });
+        fx.sparkle(e.x, gy + 1.6, e.z, { n: 7, color: 0xfff3a0, speed: 2.5, size: 1.1, life: 0.5 });
+        fx.ring(e.x, e.z, { size: 2.6, life: 0.55, y: gy + 0.08 });
+        fx.burst(e.x, gy + 1, e.z, { n: 16, color: [0xffffff, 0xcdeeff], speed: 5, up: 5, size: 0.13 });
         const pe = players[e.p]; if (pe) { pe.cr.squash(0.6); pe.flash = 1; }
         dressing.cheer(players[e.by] ? players[e.by].team : null);
         break;
@@ -397,19 +431,26 @@ export function createView(canvas, labelRoot) {
       }
       case 'crumble': {
         sfx('crumble');
-        fx.burst(e.x, e.r, e.z, { n: Math.round(16 + e.r * 14), color: [0xffffff, 0xeaf4ff], speed: 5, up: 5, size: 0.12 + e.r * 0.12, sizeVar: 0.9, life: 1 });
+        fx.burst(e.x, gy + e.r, e.z, { n: Math.round(16 + e.r * 14), color: [0xffffff, 0xeaf4ff], speed: 5, up: 5, size: 0.12 + e.r * 0.12, sizeVar: 0.9, life: 1 });
         break;
       }
       case 'crack': { sfx('crack'); shake = Math.max(shake, 0.25); break; }
-      case 'iceFix': { const s = ice[e.seg]; if (s) fx.sparkle(0, 0.2, s.z, { n: 10, color: 0xbff0ff, speed: 3 }); break; }
-      case 'dunk': {
-        sfx('dunk'); shake = Math.max(shake, 0.35);
-        fx.burst(e.x, 0, e.z, { n: 30, color: [0x5fb4ff, 0xa9dcff, 0xffffff], speed: 4, up: 9, size: 0.14, life: 1.1 });
+      case 'iceFix': { const s = ice[e.seg]; if (s) fx.sparkle(s.x, s.y + 0.2, s.z, { n: 10, color: 0xbff0ff, speed: 3 }); break; }
+      case 'bell': {
+        sfx('sun'); sfx('cheer'); bellK = 1; shake = Math.max(shake, 0.3);
+        const by = heightAt(BELL.x, BELL.z);
+        fx.burst(BELL.x, by + 4, BELL.z, { n: 40, color: [0xffffff, 0xeaf4ff], speed: 7, up: 4, size: 0.18, life: 1.4 });
+        fx.sparkle(BELL.x, by + 3, BELL.z, { n: 16, color: 0xffe066, speed: 5, size: 0.6 });
         break;
       }
-      case 'respawn': { const pe = players[e.p]; const p = snap && snap.players[e.p]; if (pe && p) { pe.x = p.x; pe.z = p.z; fx.burst(p.x, 0.5, p.z, { n: 14, color: 0xffffff, speed: 3, up: 5 }); } break; }
+      case 'dunk': {
+        sfx('dunk'); shake = Math.max(shake, 0.35);
+        fx.burst(e.x, gy, e.z, { n: 30, color: [0x5fb4ff, 0xa9dcff, 0xffffff], speed: 4, up: 9, size: 0.14, life: 1.1 });
+        break;
+      }
+      case 'respawn': { const pe = players[e.p]; const p = snap && snap.players[e.p]; if (pe && p) { pe.x = p.x; pe.z = p.z; fx.burst(p.x, heightAt(p.x, p.z) + 0.5, p.z, { n: 14, color: 0xffffff, speed: 3, up: 5 }); } break; }
       case 'dodge': { sfx('dodge'); const pe = players[e.p]; if (pe) { pe.cr.squash(0.35); } break; }
-      case 'drop': fx.burst(e.x, 0.4, e.z, { n: 12, color: 0xffffff, speed: 3, up: 3, size: 0.12 }); break;
+      case 'drop': fx.burst(e.x, gy + 0.4, e.z, { n: 12, color: 0xffffff, speed: 3, up: 3, size: 0.12 }); break;
       case 'sun': sfx('sun'); break;
       case 'over': sfx('finish'); break;
       default: break;
@@ -462,7 +503,9 @@ export function createView(canvas, labelRoot) {
       e.snowman.visible = e.smK > 0.02; e.snowman.scale.setScalar(0.3 + e.smK * 0.7);
       e.cr.body.visible = !(snowed && e.smK > 0.6);
       e.dunkY = lerp(e.dunkY, dunked ? -1.05 : 0, Math.min(1, dt * (dunked ? 6 : 10)));
-      root.position.y = e.dunkY + (dunked ? Math.sin(time * 5) * 0.06 : 0);
+      const gy = heightAt(e.x, e.z);
+      root.position.y = gy + e.dunkY + (dunked ? Math.sin(time * 5) * 0.06 : 0);
+      onGround(e.ring, e.x, e.z, 0.05);
       // immunity flicker
       root.visible = !(p.safe > 0 && Math.floor(time * 16) % 2 === 0);
       e.ring.visible = !dunked;
@@ -486,9 +529,10 @@ export function createView(canvas, labelRoot) {
         const r = p.carry;
         e.carry.visible = true;
         const dx = Math.cos(e.face), dz = Math.sin(e.face);
-        e.carry.position.set(e.x + dx * (0.5 * CRIT_SCALE + r), r, e.z + dz * (0.5 * CRIT_SCALE + r));
+        const cx = e.x + dx * (0.5 * CRIT_SCALE + r), cz = e.z + dz * (0.5 * CRIT_SCALE + r);
+        e.carry.position.set(cx, heightAt(cx, cz) + r, cz);
         e.carry.scale.setScalar(r);
-        e.carrySh.visible = true; e.carrySh.position.set(e.carry.position.x, 0.03, e.carry.position.z); e.carrySh.scale.setScalar(r * 1.05);
+        e.carrySh.visible = true; onGround(e.carrySh, cx, cz, 0.04); e.carrySh.scale.setScalar(r * 1.05);
         if (speed > 0.1) {
           axis.set(p.vz, 0, -p.vx).normalize();
           tmpQ.setFromAxisAngle(axis, (speed * dt) / r);
@@ -503,7 +547,7 @@ export function createView(canvas, labelRoot) {
           if (e.lastCarry < SIZES.mediumAt && r >= SIZES.mediumAt) { sfx('grow', 0.5); fx.sparkle(e.carry.position.x, r * 2, e.carry.position.z, { n: 6, color: 0x9fd0ff, size: 0.4 }); }
           if (e.lastCarry < SIZES.largeAt && r >= SIZES.largeAt) { sfx('grow', 1); fx.sparkle(e.carry.position.x, r * 2, e.carry.position.z, { n: 10, color: 0xffc96b, size: 0.5 }); }
         }
-        if (speed > 1 && Math.random() < dt * 12) fx.burst(e.carry.position.x, 0.1, e.carry.position.z, { n: 1, color: 0xffffff, speed: 1, up: 1.5, size: 0.08 });
+        if (speed > 1 && Math.random() < dt * 12) fx.burst(e.carry.position.x, e.carry.position.y - r + 0.1, e.carry.position.z, { n: 1, color: 0xffffff, speed: 1, up: 1.5, size: 0.08 });
       } else { e.carry.visible = false; e.carrySh.visible = false; }
       e.lastCarry = p.carry;
     });
@@ -519,22 +563,23 @@ export function createView(canvas, labelRoot) {
         let mk = null;
         if (b.kind === 'medium' && b.tx != null) {
           mk = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({ color: TEAMS[b.team].color, transparent: true, opacity: 0.7, depthWrite: false }));
-          mk.rotation.x = -Math.PI / 2; mk.position.set(b.tx, 0.04, b.tz); world.add(mk);
+          onGround(mk, b.tx, b.tz, 0.06); world.add(mk);
         }
         v = { m, sh, mk, x: b.x, y: b.y, z: b.z, q: new THREE.Quaternion() };
         balls.set(b.id, v);
       }
       v.x = b.x; v.y = b.y; v.z = b.z;
       if (b.kind !== 'large' && b.y > 0.3 && Math.random() < dt * 45) fx.sparkle(b.x, b.y, b.z, { n: 1, color: TEAMS[b.team] ? TEAMS[b.team].color : 0xffffff, speed: 0.3, life: 0.28, size: b.kind === 'medium' ? 0.7 : 0.45 });
-      v.m.position.set(b.x, Math.max(b.r, b.y), b.z);
+      const bg = heightAt(b.x, b.z);
+      v.m.position.set(b.x, Math.max(bg + b.r, b.y), b.z);
       v.m.scale.setScalar(b.r);
       if (b.kind === 'large') {
         const s = Math.hypot(b.vx, b.vz);
         if (s > 0.1) { axis.set(b.vz, 0, -b.vx).normalize(); tmpQ.setFromAxisAngle(axis, (s * dt) / b.r); v.q.premultiply(tmpQ); v.m.quaternion.copy(v.q); }
-        if (Math.random() < dt * 25) fx.burst(b.x - b.vx * 0.05, 0.1, b.z - b.vz * 0.05, { n: 1, color: 0xffffff, speed: 1.5, up: 2, size: 0.12 });
+        if (Math.random() < dt * 25) fx.burst(b.x - b.vx * 0.05, bg + 0.1, b.z - b.vz * 0.05, { n: 1, color: 0xffffff, speed: 1.5, up: 2, size: 0.12 });
       }
-      const h = Math.max(0, b.y - b.r);
-      v.sh.position.set(b.x, 0.025, b.z);
+      const h = Math.max(0, b.y - b.r - bg);
+      onGround(v.sh, b.x, b.z, 0.04);
       v.sh.scale.setScalar(b.r * (1.1 + h * 0.08));
       v.sh.material = shadowMat;
       if (v.mk) { const pulse = 0.9 + Math.sin(time * 14) * 0.1; v.mk.scale.setScalar(pulse); }
@@ -588,12 +633,25 @@ export function createView(canvas, labelRoot) {
       s.m.visible = !broken || refreezing;
       s.m.scale.y = refreezing ? 0.3 + (0.8 - v) : 1;
       s.m.position.x = cracking ? Math.sin(time * 50) * 0.03 : 0;
-      if (broken && !s.wasBroken) fx.burst(0, 0, s.z, { n: 24, color: [0xbfeeff, 0xffffff, 0x7cc8ff], speed: 4, up: 6, size: 0.18, life: 1 });
+      if (broken && !s.wasBroken) fx.burst(s.x, s.y, s.z, { n: 24, color: [0xbfeeff, 0xffffff, 0x7cc8ff], speed: 4, up: 6, size: 0.18, life: 1 });
       s.wasBroken = broken;
       s.shards.visible = broken && !refreezing;
       if (s.shards.visible) s.shards.children.forEach((sh) => { sh.position.y = -0.3 + Math.sin(time * 2 + sh.userData.phase) * 0.05; sh.rotation.y += dt * 0.3; });
     }
     sunK = lerp(sunK, snap.sun ? 1 : 0, Math.min(1, dt * 0.8));
+    // bell swing and the powder heap on the hilltop
+    bellK = Math.max(0, bellK - dt * 0.35);
+    bellTower.userData.pivot.rotation.z = Math.sin(time * 9) * 0.55 * bellK;
+    powderK = lerp(powderK, snap.powder > 0.4 ? 1 : 0, Math.min(1, dt * (snap.powder > 0.4 ? 3 : 1.2)));
+    powder.visible = powderK > 0.02; powder.material.opacity = Math.min(1, powderK * 1.4); powder.scale.y = 0.3 + powderK * 0.7;
+  }
+  // lay a flat disc (shadow, ring, marker) on the slope at x,z
+  const UPZ = new THREE.Vector3(0, 0, 1), nrm = new THREE.Vector3();
+  function onGround(m, x, z, lift) {
+    const [gx, gz] = gradAt(x, z);
+    nrm.set(-gx, 1, -gz).normalize();
+    m.position.set(x + nrm.x * lift, heightAt(x, z) + nrm.y * lift, z + nrm.z * lift);
+    m.quaternion.setFromUnitVectors(UPZ, nrm);
   }
 
   let cheerTeams = null;
@@ -630,11 +688,11 @@ export function createView(canvas, labelRoot) {
     void snap;
   }
 
-  function fitDistance(halfW, halfH, elev) {
+  function fitDistance(halfW, halfH, elev, off = 0) {
     const vf = (camera.fov * Math.PI) / 180;
     const hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
     const dW = halfW / Math.tan(hf / 2);
-    const dH = halfH / Math.tan(vf / 2) / Math.max(0.5, Math.sin(elev));
+    const dH = halfH / Math.tan(vf / 2 - off) / Math.max(0.5, Math.sin(elev));
     return Math.max(dW, dH);
   }
 
@@ -644,7 +702,7 @@ export function createView(canvas, labelRoot) {
     let pos, look;
     if (camMode === 'game') {
       // 3/4 party camera: low elevation, mild telephoto, frames every player plus a margin
-      const elev = 0.58;
+      const elev = +(new URLSearchParams(location.search).get('elev') || 0.34);
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       const add = (x, z) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); };
       if (snap && !camWide) {
@@ -655,13 +713,15 @@ export function createView(canvas, labelRoot) {
       if (!camWide && isFinite(minX)) { add(FORTS[0].flag.x, 0); add(FORTS[1].flag.x, 0); } // both goals always in frame
       const hw = (maxX - minX) / 2 + 1.5, hh = (maxZ - minZ) / 2 + 2.6;
       let cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
-      const d = Math.min(44, Math.max(19, fitDistance(hw, hh, elev)));
+      const d = Math.min(44, Math.max(19, fitDistance(hw, hh, elev, Math.max(0, elev - PITCH) * 0.8)));
       const visHalf = d * 0.48; // rough half-width visible at this distance
       cx = Math.max(-ARENA.hx - 2 + visHalf, Math.min(ARENA.hx + 2 - visHalf, cx)); if (visHalf > ARENA.hx + 2) cx = 0;
       cz = Math.max(-ARENA.hz + 3, Math.min(ARENA.hz - 5, cz)) - 1.8; // bias away from the near fence
       zoomD = zoomD ? lerp(zoomD, d, Math.min(1, dt * 1.5)) : d;
       look = new THREE.Vector3(cx, 0.8, cz + 0.5);
       pos = new THREE.Vector3(look.x, look.y + Math.sin(elev) * zoomD, look.z + Math.cos(elev) * zoomD);
+      // era framing: aim above the field so it sits in the lower part of the frame and the sky shows on top
+      look.y += zoomD * Math.tan(Math.max(0, elev - PITCH));
     } else if (camMode === 'orbit') {
       const a = 0.35 + Math.sin(camT * 0.05) * 0.9;
       const d = Math.min(62, fitDistance(26, 16, 0.6));
@@ -782,9 +842,9 @@ export function createView(canvas, labelRoot) {
   };
 
   function groundY(x, z) {
-    const ax = Math.abs(x) - (ARENA.hx + 12), az = Math.max(z - (ARENA.hz + 8), -(z + ARENA.hz + 15));
+    const ax = Math.abs(x) - (ARENA.hx + 12), az = Math.max(z - (ARENA.hz + 34), -(z + ARENA.hz + 15)); // flat toward the camera so the low view has no foreground bump
     const out = Math.max(ax, az, 0);
-    if (out <= 0) return 0;
+    if (out <= 0) return heightAt(x, z);
     return Math.max(0, Math.min(1, out / 25) * (2.5 + Math.sin(x * 0.11) * 2.2 + Math.cos(z * 0.09 + x * 0.05) * 2.4 + Math.sin(x * 0.31 + z * 0.27) * 0.8)) * podFlat(x, z);
   }
 }

@@ -8,13 +8,12 @@ const G = 20;
 const PR = 0.6; // player radius
 const SLOT_R = 0.72;
 export const SHIELD_BRICKS = 7; // flag is shielded while its fort has more bricks than this
-export const CREEK_HALF = 1.6;
-export const ICE_SEGS = 6;
-const ICE_LEN = (ARENA.hz * 2) / ICE_SEGS;
+import { heightAt, gradAt, onIce, iceSeg, hillK, ICE_SEGS, BELL } from './terrain.js';
+export { ICE_SEGS };
+export const CREEK_HALF = 0; // Lookout Hill has no central creek (kept for the dressing's layout maths)
 
 export const TREES = [
-  { x: -8.5, z: -7, r: 0.7 }, { x: 8.5, z: 7, r: 0.7 },
-  { x: -8, z: 7.5, r: 0.7 }, { x: 8, z: -7.5, r: 0.7 },
+  { x: -14.6, z: -9.6, r: 0.7 }, { x: 14.6, z: -9.6, r: 0.7 },
 ];
 
 export function fortLayout(team) {
@@ -47,12 +46,13 @@ export function createSim(players, opts = {}) {
         i, char: pl.char, name: pl.name, team: pl.team, isBot: !!pl.isBot,
         x: sp[0], z: sp[1], vx: 0, vz: 0, face: pl.team === 0 ? 0 : Math.PI,
         carry: 0, stun: 0, stunKind: 0, dodge: 0, dodgeCd: 0, throwT: 9, hitT: 9,
-        hits: 0, flagHits: 0, bricks: 0, aHeld: 0, prevA: false, ap: 0, bp: 0, dunkSpawn: false,
+        hits: 0, flagHits: 0, bricks: 0, aHeld: 0, prevA: false, ap: 0, bp: 0, dunkSpawn: false, bellT: 0,
       };
     }),
     balls: [],
     slots: [FORTS[0].slots.map(() => 2), FORTS[1].slots.map(() => 2)],
     ice: new Array(ICE_SEGS).fill(0),
+    powder: 0, bellCd: 0, // bell on the hilltop: deep powder for a while after it rings
     events: [],
   };
 
@@ -72,8 +72,6 @@ export function createSim(players, opts = {}) {
   // ---------------------------------------------------------------- helpers
   const dist2 = (ax, az, bx, bz) => (ax - bx) ** 2 + (az - bz) ** 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  function onIce(x) { return Math.abs(x) < CREEK_HALF; }
-  function iceSeg(z) { return clamp(Math.floor((z + ARENA.hz) / ICE_LEN), 0, ICE_SEGS - 1); }
   function iceBroken(seg) { return S.ice[seg] > 0 && S.ice[seg] < 4.2; }
 
   function stun(p, kind, time) {
@@ -110,13 +108,13 @@ export function createSim(players, opts = {}) {
   }
 
   // ---------------------------------------------------------------- throwing
-  function aimTarget(p, dirx, dirz, D) {
+  function aimTarget(p, dirx, dirz, D, reach = 1) {
     const enemy = 1 - p.team;
     const fl = FORTS[enemy].flag;
     const best = { x: p.x + dirx * D, z: p.z + dirz * D, d: D };
     const cand = [];
-    if (S.teams[enemy].flagHp > 0 && !shielded(enemy)) cand.push({ x: fl.x, z: fl.z, cone: 0.5, max: 22 });
-    for (const o of S.players) if (o.team === enemy && o.stun <= 0) cand.push({ x: o.x + o.vx * 0.5, z: o.z + o.vz * 0.5, cone: 0.35, max: 17 });
+    if (S.teams[enemy].flagHp > 0 && !shielded(enemy)) cand.push({ x: fl.x, z: fl.z, cone: 0.5, max: 22 * reach });
+    for (const o of S.players) if (o.team === enemy && o.stun <= 0) cand.push({ x: o.x + o.vx * 0.5, z: o.z + o.vz * 0.5, cone: 0.35, max: 17 * reach });
     let bestScore = Infinity;
     for (const c of cand) {
       const dx = c.x - p.x, dz = c.z - p.z, d = Math.hypot(dx, dz);
@@ -131,21 +129,25 @@ export function createSim(players, opts = {}) {
 
   function release(p) {
     const r = p.carry; p.carry = 0; p.throwT = 0;
-    const dx = Math.cos(p.face), dz = Math.sin(p.face);
+    const dx = Math.cos(p.face), dz = Math.sin(p.face), gy = heightAt(p.x, p.z);
     if (r < SIZES.mediumAt) {
-      S.balls.push({ id: nextId++, kind: 'small', r: 0.26, x: p.x + dx * 0.8, y: 1.2, z: p.z + dz * 0.8, vx: dx * 21 + p.vx * 0.2, vy: 4.5, vz: dz * 21 + p.vz * 0.2, owner: p.i, team: p.team, age: 0 });
+      // tilt the throw up or down so it reaches whatever is ahead on the slope (target or ground 12 m out)
+      const ah = aimTarget(p, dx, dz, 12), T = Math.max(0.2, ah.d / 21);
+      const vy = 4.5 + clamp((heightAt(ah.x, ah.z) - gy) / T, -6, 8);
+      S.balls.push({ id: nextId++, kind: 'small', r: 0.26, x: p.x + dx * 0.8, y: gy + 1.2, z: p.z + dz * 0.8, vx: dx * 21 + p.vx * 0.2, vy, vz: dz * 21 + p.vz * 0.2, owner: p.i, team: p.team, age: 0 });
       ev('throw', { p: p.i, kind: 'small' });
     } else if (r < SIZES.largeAt) {
-      const tg = aimTarget(p, dx, dz, 13);
+      const reach = 1 + 0.12 * Math.max(0, gy); // high ground: lobs carry up to ~30% farther
+      const tg = aimTarget(p, dx, dz, 13 * reach, reach);
       const sc = Math.random() * 1.1, sa = Math.random() * 6.283;
       tg.x += Math.cos(sa) * sc; tg.z += Math.sin(sa) * sc;
-      const sx = p.x + dx * 0.8, sz = p.z + dz * 0.8, sy = 1.5;
+      const sx = p.x + dx * 0.8, sz = p.z + dz * 0.8, sy = gy + 1.5, ty = heightAt(tg.x, tg.z);
       const d = Math.hypot(tg.x - sx, tg.z - sz);
       const T = 0.85 + d / 32;
-      S.balls.push({ id: nextId++, kind: 'medium', r: 0.42, x: sx, y: sy, z: sz, vx: (tg.x - sx) / T, vy: (0.5 * G * T * T - sy) / T, vz: (tg.z - sz) / T, owner: p.i, team: p.team, age: 0, tx: tg.x, tz: tg.z });
+      S.balls.push({ id: nextId++, kind: 'medium', r: 0.42, x: sx, y: sy, z: sz, vx: (tg.x - sx) / T, vy: (0.5 * G * T * T + ty - sy) / T, vz: (tg.z - sz) / T, owner: p.i, team: p.team, age: 0, tx: tg.x, tz: tg.z });
       ev('throw', { p: p.i, kind: 'medium' });
     } else {
-      S.balls.push({ id: nextId++, kind: 'large', r, x: p.x + dx * (PR + r + 0.05), y: r, z: p.z + dz * (PR + r + 0.05), vx: dx * 14, vy: 0, vz: dz * 14, owner: p.i, team: p.team, age: 0, hitSlots: {} });
+      S.balls.push({ id: nextId++, kind: 'large', r, x: p.x + dx * (PR + r + 0.05), y: gy + r, z: p.z + dz * (PR + r + 0.05), vx: dx * 14, vy: 0, vz: dz * 14, owner: p.i, team: p.team, age: 0, hitSlots: {} });
       ev('kick', { p: p.i });
     }
   }
@@ -170,6 +172,7 @@ export function createSim(players, opts = {}) {
     if (S.over) return;
     S.t += dt;
     if (!S.sun && S.t >= S.dur / 2) { S.sun = true; ev('sun', {}); }
+    S.powder = Math.max(0, S.powder - dt); S.bellCd = Math.max(0, S.bellCd - dt);
     for (let k = 0; k < ICE_SEGS; k++) if (S.ice[k] > 0) { S.ice[k] = Math.max(0, S.ice[k] - dt); if (S.ice[k] === 0) ev('iceFix', { seg: k }); }
 
     S.players.forEach((p, i) => {
@@ -210,9 +213,16 @@ export function createSim(players, opts = {}) {
         if (p.stunKind === 3) { const sp = SPAWNS[p.team * 2 + (p.z > 0 ? 1 : 0)]; p.x = sp[0]; p.z = sp[1]; p.vx = p.vz = 0; ev('respawn', { p: p.i }); }
         p.stunKind = 0; p.safe = 0.8;
       }
+      p.bellT = 0;
       move(p, dt);
       return;
     }
+
+    // the bell: stand under it for a few seconds to bury the hilltop in powder
+    if (Math.hypot(p.x - BELL.x, p.z - BELL.z) < BELL.r && S.bellCd <= 0) {
+      p.bellT += dt;
+      if (p.bellT >= BELL.ring) { S.powder = BELL.powder; S.bellCd = BELL.cooldown; for (const o of S.players) o.bellT = 0; ev('bell', { p: p.i }); }
+    } else p.bellT = 0;
 
     if (p.dodge > 0) {
       p.dodge -= dt;
@@ -235,18 +245,25 @@ export function createSim(players, opts = {}) {
     // A: start / grow / release
     if (aPressed && !p.carry) { p.carry = SIZES.start; p.aHeld = 0; }
     const sp = Math.hypot(p.vx, p.vz);
+    // slopes: downhill is faster and grows the ball faster, uphill the opposite; powder slows you but packs snow fast
+    const [gx, gz] = gradAt(p.x, p.z);
+    const powder = S.powder > 0 && hillK(p.x, p.z) < BELL.powderR;
+    const vs = sp > 0.3 ? (gx * p.vx + gz * p.vz) / sp : 0;
+    const growK = clamp(1 - 1.0 * vs, 0.5, 1.5) * (powder ? 2 : 1);
     if (p.carry) {
       p.aHeld += dt;
-      p.carry = Math.min(SIZES.max, p.carry + 0.06 * sp * dt);
+      p.carry = Math.min(SIZES.max, p.carry + 0.06 * sp * growK * dt);
       if (S.sun) p.carry = Math.max(SIZES.start, p.carry - 0.05 * dt);
       if (!a && (p.aHeld > 0.02 || !aPressed)) release(p);
     }
 
     const l = Math.hypot(ix, iz);
     const carryK = p.carry ? 1 - 0.45 * Math.max(0, (p.carry - SIZES.start) / (SIZES.max - SIZES.start)) : 1;
-    const speed = 7.2 * carryK;
+    const ms = l > 0.2 ? (gx * ix + gz * iz) / l : 0;
+    const slopeK = clamp(1 - 0.55 * ms, 0.72, 1.22) * (powder ? 0.55 : 1);
+    const speed = 7.2 * carryK * slopeK;
     const tx = ix * speed, tz = iz * speed;
-    const slippery = onIce(p.x) && !iceBroken(iceSeg(p.z));
+    const slippery = onIce(p.x, p.z) && !iceBroken(iceSeg(p.x, p.z));
     const k = Math.min(1, dt * (slippery ? 2.2 : 12));
     p.vx += (tx - p.vx) * k; p.vz += (tz - p.vz) * k;
     if (l > 0.2) {
@@ -257,7 +274,7 @@ export function createSim(players, opts = {}) {
     }
     move(p, dt);
     // fell in broken ice
-    if (onIce(p.x) && iceBroken(iceSeg(p.z))) {
+    if (onIce(p.x, p.z) && iceBroken(iceSeg(p.x, p.z))) {
       stun(p, 3, 1.8);
       ev('dunk', { p: p.i, x: p.x, z: p.z });
     }
@@ -313,9 +330,11 @@ export function createSim(players, opts = {}) {
     b.vy -= G * dt;
     b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
     // players
+    const ground = heightAt(b.x, b.z);
     for (const p of S.players) {
       if (p.team === b.team || p.dodge > 0 || p.stun > 0 || p.safe > 0) continue;
-      if (b.y < 1.9 && dist2(p.x, p.z, b.x, b.z) < (PR + b.r) ** 2) {
+      const py0 = heightAt(p.x, p.z);
+      if (b.y < py0 + 1.9 && b.y > py0 - 0.3 && dist2(p.x, p.z, b.x, b.z) < (PR + b.r) ** 2) {
         hitPlayer(p, b, b.kind);
         ev('splat', { x: b.x, y: b.y, z: b.z, kind: b.kind });
         return false;
@@ -343,12 +362,12 @@ export function createSim(players, opts = {}) {
       ev('splat', { x: b.x, y: b.y, z: b.z, kind: b.kind });
       return false;
     }
-    if (b.y <= 0) {
+    if (b.y <= ground) {
       if (b.kind === 'medium') {
         // splash damage on landing
         for (const p of S.players) if (p.team !== b.team && p.dodge <= 0 && p.stun <= 0 && !(p.safe > 0) && dist2(p.x, p.z, b.x, b.z) < 1.25 ** 2) hitPlayer(p, b, 'medium');
       }
-      ev('splat', { x: b.x, y: 0, z: b.z, kind: b.kind, ground: 1 });
+      ev('splat', { x: b.x, y: ground, z: b.z, kind: b.kind, ground: 1 });
       return false;
     }
     if (Math.abs(b.x) > ARENA.hx + 4 || Math.abs(b.z) > ARENA.hz + 4) return false;
@@ -357,12 +376,19 @@ export function createSim(players, opts = {}) {
   }
 
   function updateLarge(b, dt) {
+    // gravity along the slope: downhill speeds it up, uphill slows it and can roll it back
+    const [gx, gz] = gradAt(b.x, b.z), steep = Math.hypot(gx, gz);
+    b.vx -= gx * 11 * dt; b.vz -= gz * 11 * dt;
     const sp = Math.hypot(b.vx, b.vz);
     const ns = Math.max(0, sp - 2.6 * dt);
     if (sp > 0) { b.vx *= ns / sp; b.vz *= ns / sp; }
+    if (ns > 19) { b.vx *= 19 / ns; b.vz *= 19 / ns; }
     b.x += b.vx * dt; b.z += b.vz * dt;
+    b.y = heightAt(b.x, b.z) + b.r;
     const crumble = (why) => { ev('crumble', { x: b.x, z: b.z, r: b.r, why }); return false; };
-    if (ns < 2.2) return crumble('stop');
+    b.slowT = ns < 2.2 ? (b.slowT || 0) + dt : 0;
+    if (ns < 2.2 && (steep < 0.12 || b.slowT > 0.9)) return crumble('stop');
+    if (b.age > 9) return crumble('stop');
     if (Math.abs(b.x) > ARENA.hx - b.r * 0.5 || Math.abs(b.z) > ARENA.hz - b.r * 0.5) return crumble('edge');
     // enemy walls
     const enemy = 1 - b.team, lay = FORTS[enemy].slots;
@@ -389,8 +415,8 @@ export function createSim(players, opts = {}) {
     const fl = FORTS[enemy].flag;
     if (dist2(fl.x, fl.z, b.x, b.z) < (0.5 + b.r) ** 2) { flagHit(enemy, b); return crumble('flag'); }
     // crack the creek
-    if (onIce(b.x) && b.r >= 1.0) {
-      const seg = iceSeg(b.z);
+    if (onIce(b.x, b.z) && b.r >= 1.0) {
+      const seg = iceSeg(b.x, b.z);
       if (S.ice[seg] <= 0) { S.ice[seg] = 5.2; ev('crack', { seg }); }
     }
     return true;
@@ -465,16 +491,22 @@ export function createSim(players, opts = {}) {
         return out;
       }
 
+      // now and then a sniper climbs up to ring the bell
+      st.bell = (st.bell || 0) - dt;
+      if (role === 'sniper' && !p.carry && S.bellCd <= 0 && S.powder <= 0 && st.bell <= -4 && Math.random() < dt * 0.06 * (0.5 + skill)) st.bell = 6;
+      if (st.bell > 0 && S.bellCd <= 0 && !p.carry) { const s = steer(BELL.x, BELL.z, true); out.x = s.x; out.y = s.y; st.mode = 'bell'; return out; }
+
       const enemy = nearestEnemy();
       if (role === 'roller' || (p.carry >= SIZES.mediumAt && p.carry < SIZES.largeAt && role === 'sniper' && st.mode === 'lob')) {
         if (role === 'roller') {
           // build a big ball, then kick it at the enemy wall (or flag)
-          if (!p.carry) { st.holdA = true; st.mode = 'go'; st.wander = (p.team === 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 2; }
+          if (!p.carry) { st.holdA = true; st.mode = 'go'; st.wander = (Math.random() - 0.5) * 2; }
           if (p.carry && p.carry < SIZES.largeAt + 0.1 + skill * 0.2) {
             // roll in a loop on our side
             st.wander += dt * 0.9;
             const cx = (p.team === 0 ? -9 : 9), cz = 0;
-            const tx = cx + Math.cos(st.wander) * 5, tz = cz + Math.sin(st.wander) * 7;
+            const mx = p.team === 0 ? 1 : -1; // mirrored loops so neither side gets a different path over the hill
+            const tx = cx + mx * Math.cos(st.wander) * 5, tz = cz + Math.sin(st.wander) * 5.5;
             const s = steer(tx, tz); out.x = s.x; out.y = s.y; out.a = true; st.holdA = true;
             return out;
           }
@@ -515,7 +547,7 @@ export function createSim(players, opts = {}) {
       if (st.mode === 'lob' && p.carry) {
         if (p.carry < SIZES.mediumAt + 0.05) {
           st.wander += dt * 1.2;
-          const s = steer(p.x + Math.cos(st.wander) * 3, p.z + Math.sin(st.wander) * 3); out.x = s.x; out.y = s.y; out.a = true; return out;
+          const s = steer(p.x + (p.team === 0 ? 1 : -1) * Math.cos(st.wander) * 3, p.z + Math.sin(st.wander) * 3); out.x = s.x; out.y = s.y; out.a = true; return out;
         }
         const d = Math.hypot(fl.x - p.x, fl.z - p.z);
         if (d > 15) { const s = steer(fl.x + (p.team === 0 ? -12 : 12), fl.z * 0.5); out.x = s.x; out.y = s.y; out.a = true; return out; }
@@ -535,7 +567,7 @@ export function createSim(players, opts = {}) {
       // reposition between throws
       if (d < 7) { const s = steer(p.x - (enemy.x - p.x), p.z - (enemy.z - p.z)); out.x = s.x; out.y = s.y; }
       else if (d > 13) { const s = steer(enemy.x, enemy.z); out.x = s.x; out.y = s.y; }
-      else { st.wander += dt; out.x = Math.cos(st.wander) * 0.6; out.y = Math.sin(st.wander) * 0.6; }
+      else { st.wander += dt; out.x = (p.team === 0 ? 1 : -1) * Math.cos(st.wander) * 0.6; out.y = Math.sin(st.wander) * 0.6; }
       st.mode = 'go';
       return out;
     };
@@ -555,7 +587,7 @@ export function createSim(players, opts = {}) {
       })),
       balls: S.balls.map((b) => ({ id: b.id, kind: b.kind, r: r2(b.r), x: r2(b.x), y: r2(b.y), z: r2(b.z), vx: r2(b.vx), vy: r2(b.vy), vz: r2(b.vz), team: b.team, tx: b.tx != null ? r2(b.tx) : undefined, tz: b.tz != null ? r2(b.tz) : undefined })),
       slots: [S.slots[0].slice(), S.slots[1].slice()],
-      ice: S.ice.map(r2),
+      ice: S.ice.map(r2), powder: r2(S.powder), bellCd: r2(S.bellCd),
       events: S.events.filter((e) => e.id > (sinceEv || 0) && S.t - e.at < 2),
     };
   }

@@ -281,3 +281,63 @@ export function bermGeometry(a, b, { r = 0.9, flat = 0.6, seed = 1, wobble = 0.2
   if (up < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } g.setIndex(idx); g.computeVertexNormals(); }
   return g;
 }
+
+// Distant mountain range painted as one wrapping strip (transparent above the ridgeline), for a backdrop cylinder.
+// Blue-violet rock, snow on the upper part, hazy at the foot so it melts into the fog colour.
+export function mountainStripTex(seed = 12) {
+  const W = 2048, H = 256, [c, g] = canvas(W, H), r = rng(seed);
+  const wrapD = (a, b) => { let d = a - b; d -= Math.round(d / W) * W; return d; };
+  const layer = (n, yBase, amp, rock, snowLine, haze) => {
+    const peaks = [];
+    for (let i = 0; i < n; i++) peaks.push({ x: r() * W, w: 90 + r() * 170, a: amp * (0.55 + r() * 0.45) });
+    const ridge = new Float32Array(W + 1);
+    for (let x = 0; x <= W; x++) {
+      let h = 0;
+      for (const p of peaks) { const d = Math.abs(wrapD(x, p.x)) / p.w; if (d < 1) h = Math.max(h, p.a * Math.pow(1 - d, 1.15)); }
+      h += 6 * Math.sin((x / W) * Math.PI * 2 * 23) + 3 * Math.sin((x / W) * Math.PI * 2 * 57 + 1.3);
+      ridge[x] = yBase - h;
+    }
+    const path = () => { g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 2) g.lineTo(x, ridge[x]); g.lineTo(W, H); g.closePath(); };
+    g.save(); path(); g.clip();
+    const grd = g.createLinearGradient(0, yBase - amp, 0, H);
+    grd.addColorStop(0, rock[0]); grd.addColorStop(1, rock[1]); g.fillStyle = grd; g.fillRect(0, 0, W, H);
+    // rock gullies
+    for (let i = 0; i < 260; i++) { const x = r() * W, y = snowLine + r() * 60; g.strokeStyle = r() < 0.6 ? 'rgba(70,85,150,0.35)' : 'rgba(190,205,240,0.3)'; g.lineWidth = 1 + r() * 3; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 18, y + 20 + r() * 50); g.stroke(); }
+    // snow cap with a ragged lower edge and streaks running down
+    g.fillStyle = '#eef3fc'; g.beginPath(); g.moveTo(0, 0); g.lineTo(W, 0);
+    for (let x = W; x >= 0; x -= 6) g.lineTo(x, Math.max(ridge[x] + 4, snowLine + Math.sin(x * 0.05) * 10 + r() * 14 + (r() < 0.25 ? r() * 30 : 0)));
+    g.closePath(); g.fill();
+    for (let i = 0; i < 220; i++) { const x = r() * W, y = snowLine - 10 + r() * 30; g.strokeStyle = 'rgba(238,243,252,0.85)'; g.lineWidth = 1 + r() * 2.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 10, y + 15 + r() * 35); g.stroke(); }
+    // shadow side of each peak, baked
+    for (const p of peaks) { const sg = g.createLinearGradient(p.x, 0, p.x + p.w, 0); sg.addColorStop(0, 'rgba(60,70,140,0.22)'); sg.addColorStop(1, 'rgba(60,70,140,0)'); g.fillStyle = sg; g.fillRect(p.x, 0, p.w, H); if (p.x + p.w > W) g.fillRect(p.x - W, 0, p.w, H); }
+    const hz = g.createLinearGradient(0, H * 0.55, 0, H); hz.addColorStop(0, 'rgba(203,229,255,0)'); hz.addColorStop(1, haze); g.fillStyle = hz; g.fillRect(0, 0, W, H);
+    g.restore();
+  };
+  layer(16, 200, 150, ['#9fb2e2', '#b9c9ee'], 70, 'rgba(203,229,255,1)');
+  layer(12, 236, 105, ['#7c93cc', '#a5b8e6'], 150, 'rgba(203,229,255,1)');
+  const t = done(c); t.wrapS = THREE.RepeatWrapping; return t;
+}
+
+// A wrapping strip of distant snowy pines (transparent above the tree tops), for a closer backdrop cylinder.
+export function forestStripTex(seed = 14) {
+  const W = 2048, H = 320, [c, g] = canvas(W, H), r = rng(seed);
+  const tree = (x, base, h, col, snow) => {
+    const tiers = 5, w = h * 0.42;
+    for (let k = 0; k < tiers; k++) {
+      const ty = base - h + (k * h) / tiers, by = ty + (h / tiers) * 1.9, ww = w * (0.35 + (0.65 * (k + 1)) / tiers);
+      g.fillStyle = col; g.beginPath(); g.moveTo(x, ty); g.lineTo(x + ww, by); g.lineTo(x - ww, by); g.closePath(); g.fill();
+      g.fillStyle = snow; g.beginPath(); g.moveTo(x, ty); g.lineTo(x + ww * 0.55, ty + (by - ty) * 0.5); g.quadraticCurveTo(x, ty + (by - ty) * 0.38, x - ww * 0.75, ty + (by - ty) * 0.62); g.closePath(); g.fill();
+    }
+  };
+  const rows = [[150, 0.6, '#4d7480', 'rgba(225,236,250,0.9)'], [210, 0.8, '#355e5e', 'rgba(232,240,252,0.95)'], [270, 1, '#264a47', 'rgba(240,245,253,1)']];
+  for (const [base, s, col, snow] of rows) {
+    g.fillStyle = col; g.fillRect(0, base - 6, W, H - base + 6);
+    for (let x = 0; x < W; x += 16 + r() * 22) {
+      const h = (90 + r() * 90) * s;
+      for (const off of [0, -W, W]) tree(x + off, base + r() * 8, h, col, snow);
+    }
+  }
+  const hz = g.createLinearGradient(0, 0, 0, H); hz.addColorStop(0, 'rgba(203,229,255,0.35)'); hz.addColorStop(1, 'rgba(203,229,255,0.0)');
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = hz; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+  const t = done(c); t.wrapS = THREE.RepeatWrapping; return t;
+}

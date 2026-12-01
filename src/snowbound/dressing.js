@@ -3,7 +3,8 @@
 // backdrop mountains and twinkling snow glints. Everything here is decoration only.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { woodTex, plankTex, logTex, shingleTex, stoneTex, mountainTex, bermGeometry } from '../paint.js';
+import { woodTex, plankTex, logTex, shingleTex, stoneTex, mountainStripTex, forestStripTex, bermGeometry } from '../paint.js';
+import { slot } from '../texslots.js';
 
 const C = {
   wood: 0x8a5a36, woodDark: 0x6a4024, rope: 0x5a3d2a, gold: 0xffc533,
@@ -16,14 +17,16 @@ export function createDressing(world, scene, env) {
   const hx = ARENA.hx, hz = ARENA.hz;
   const rng = mulberry(21);
   const updaters = [];
-  const glossy = (color, extra = {}) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2, ...extra });
-  const matte = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
+  // era materials: plain Lambert (matte) and low-shine Phong (satin); physical-only keys are dropped
+  const keep = (e) => { const o = {}; for (const k of ['map', 'side', 'transparent', 'opacity', 'alphaTest', 'emissive', 'emissiveIntensity', 'vertexColors', 'fog', 'depthWrite']) if (k in e) o[k] = e[k]; return o; };
+  const glossy = (color, extra = {}) => new THREE.MeshPhongMaterial({ color, shininess: 22, specular: 0x262630, ...keep(extra) });
+  const matte = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...keep(extra) });
   const M = {
-    wood: glossy(0xffffff, { map: woodTex(C.wood, 11), roughness: 0.55, clearcoat: 0.3 }),
+    wood: matte(0xffffff, { map: slot('post', woodTex(C.wood, 11)) }),
     woodDark: matte(0xffffff, { map: woodTex(C.woodDark, 12) }),
     rope: matte(C.rope),
-    gold: new THREE.MeshPhysicalMaterial({ color: C.gold, metalness: 0.7, roughness: 0.22, clearcoat: 1 }),
-    snow: new THREE.MeshPhysicalMaterial({ color: C.snowLit, roughness: 0.7, sheen: 0.5, sheenColor: new THREE.Color(0xcfe3ff) }),
+    gold: new THREE.MeshPhongMaterial({ color: C.gold, shininess: 60, specular: 0x886622 }),
+    snow: new THREE.MeshLambertMaterial({ color: C.snowLit }),
     white: glossy(0xffffff),
     navy: glossy(0x1a1f3a, { roughness: 0.15 }),
   };
@@ -74,7 +77,7 @@ export function createDressing(world, scene, env) {
   };
   const poleMats = TEAMS.map((t) => glossy(0xffffff, { map: stripeTex(t.css), roughness: 0.3 }));
   const tallPoles = [];
-  for (const z of [-fenceZ - 0.2, fenceZ + 0.2]) for (const x of [-fenceX, -hx * 0.5, -CREEK_HALF - 1.6, CREEK_HALF + 1.6, hx * 0.5, fenceX]) tallPoles.push([x, z]);
+  for (const z of [-fenceZ - 0.2]) for (const x of [-fenceX, -hx * 0.5, -CREEK_HALF - 1.6, CREEK_HALF + 1.6, hx * 0.5, fenceX]) tallPoles.push([x, z]); // far side only: nothing tall between the low camera and the field
   const poleGeo = new THREE.CylinderGeometry(0.16, 0.18, 4.4, 14);
   for (const [x, z] of tallPoles) {
     const t = x < 0 ? 0 : 1;
@@ -87,7 +90,7 @@ export function createDressing(world, scene, env) {
   triGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.32, 0, 0, 0.32, 0, 0, 0, -0.62, 0], 3));
   triGeo.computeVertexNormals();
   const flags = [];
-  for (const z of [-fenceZ - 0.2, fenceZ + 0.2]) {
+  for (const z of [-fenceZ - 0.2]) {
     const xs = tallPoles.filter((p) => p[1] === z).map((p) => p[0]).sort((a, b) => a - b);
     for (let k = 0; k < xs.length - 1; k++) {
       if (xs[k] < 0 && xs[k + 1] > 0) continue; // no string over the creek
@@ -97,8 +100,8 @@ export function createDressing(world, scene, env) {
       for (let j = 1; j < n; j++) { const pt = curve.getPoint(j / n); flags.push({ x: pt.x, y: pt.y, z, t: xs[k] < 0 ? 0 : 1, j, ph: rng() * 6 }); }
     }
   }
-  const flagMats = [0, 1].map((t) => new THREE.MeshPhysicalMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide, roughness: 0.5, sheen: 0.5 }));
-  const flagWhite = new THREE.MeshPhysicalMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.5, sheen: 0.5 });
+  const flagMats = [0, 1].map((t) => new THREE.MeshLambertMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide }));
+  const flagWhite = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   const flagMeshes = [flagMats[0], flagMats[1], flagWhite].map((m) => { const im = new THREE.InstancedMesh(triGeo, m, flags.length); im.count = 0; im.castShadow = true; world.add(im); return im; });
   const flagIdx = flags.map((f) => (f.j % 2 ? f.t : 2));
   function updateFlags(time) {
@@ -114,7 +117,7 @@ export function createDressing(world, scene, env) {
 
   // ---------------------------------------------------------------- bleachers + spectators (far side)
   const bleachZ = -fenceZ - 3.2;
-  const benchTex = plankTex(0xc07a3e, 3, 2); benchTex.repeat.set(4, 1);
+  const benchTex = slot('planks', plankTex(0xc07a3e, 3, 2)); benchTex.repeat.set(4, 1);
   const benchMat = glossy(0xffffff, { map: benchTex, roughness: 0.5, clearcoat: 0.3 });
   for (const side of [-1, 1]) {
     const cx = side * (hx * 0.5 + 0.6), w = hx - CREEK_HALF - 2.4;
@@ -137,10 +140,10 @@ export function createDressing(world, scene, env) {
     }
   }
   const sphere = new THREE.SphereGeometry(1, 20, 14);
-  const specBody = new THREE.InstancedMesh(sphere, new THREE.MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.15 }), specs.length);
-  const specEyeW = new THREE.InstancedMesh(sphere, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, emissive: 0xffffff, emissiveIntensity: 0.15 }), specs.length * 2);
-  const specEyeP = new THREE.InstancedMesh(sphere, new THREE.MeshStandardMaterial({ color: 0x1a1f3a, roughness: 0.1 }), specs.length * 2);
-  const specHand = new THREE.InstancedMesh(sphere, new THREE.MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.6 }), specs.length * 2);
+  const specBody = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length);
+  const specEyeW = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff }), specs.length * 2);
+  const specEyeP = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0x1a1f3a }), specs.length * 2);
+  const specHand = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length * 2);
   const col = new THREE.Color();
   const crowdTint = new THREE.Color(0xc4ccde);
   specs.forEach((s, i) => { col.setHex(s.col); { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; col.lerp(new THREE.Color(l, l, l), 0.4).multiply(crowdTint); } specBody.setColorAt(i, col); specHand.setColorAt(i * 2, col); specHand.setColorAt(i * 2 + 1, col); });
@@ -185,7 +188,7 @@ export function createDressing(world, scene, env) {
     g.fillStyle = '#ffe066'; g.fillText('SNOWBOUND SIEGE', 512, 102);
   }
   const logoTex = new THREE.CanvasTexture(logo); logoTex.colorSpace = THREE.SRGBColorSpace; logoTex.anisotropy = 4;
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 2.1), new THREE.MeshStandardMaterial({ map: logoTex, roughness: 0.5, emissive: 0xffffff, emissiveMap: logoTex, emissiveIntensity: 0.25, transparent: true }));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 2.1), new THREE.MeshBasicMaterial({ map: logoTex, transparent: true }));
   sign.position.set(0, 5.1, archZ); world.add(sign);
   const archParts = [sign];
   for (const s of [-1, 1]) {
@@ -197,15 +200,15 @@ export function createDressing(world, scene, env) {
 
   // ---------------------------------------------------------------- cottage (far left) with lit window and chimney smoke
   const cot = new THREE.Group(); cot.position.set(-hx - 8.5, 0, -hz - 9); cot.rotation.y = 0.35; world.add(cot);
-  const cabinTex = logTex(0x9a5b2e); cabinTex.repeat.set(2, 1.4);
-  const walls = new THREE.Mesh(new RoundedBoxGeometry(7, 4, 5.5, 2, 0.2), new THREE.MeshStandardMaterial({ map: cabinTex, roughness: 0.75 })); walls.position.y = 2; cot.add(walls);
-  const roofTex = shingleTex(0xc0392b); roofTex.repeat.set(3, 1.5);
+  const cabinTex = slot('cabin', logTex(0x9a5b2e)); cabinTex.repeat.set(2, 1.4);
+  const walls = new THREE.Mesh(new RoundedBoxGeometry(7, 4, 5.5, 2, 0.2), new THREE.MeshLambertMaterial({ map: cabinTex })); walls.position.y = 2; cot.add(walls);
+  const roofTex = slot('roof', shingleTex(0xc0392b)); roofTex.repeat.set(3, 1.5);
   for (const s of [-1, 1]) {
     const roof = new THREE.Mesh(new RoundedBoxGeometry(7.8, 0.35, 3.6, 2, 0.12), glossy(0xffffff, { map: roofTex, roughness: 0.45, clearcoat: 0.3 })); roof.position.set(0, 4.85, s * 1.45); roof.rotation.x = s * 0.62; cot.add(roof);
     const snowRoof = new THREE.Mesh(new RoundedBoxGeometry(7.9, 0.3, 3.4, 2, 0.14), M.snow); snowRoof.position.set(0, 5.1, s * 1.35); snowRoof.rotation.x = s * 0.62; cot.add(snowRoof);
   }
-  const chim = new THREE.Mesh(new RoundedBoxGeometry(0.9, 2.4, 0.9, 2, 0.1), matte(0xffffff, { map: stoneTex(0xa86a5a) })); chim.position.set(2.2, 5.6, -0.8); cot.add(chim);
-  const winMat = new THREE.MeshStandardMaterial({ color: 0xffc86b, emissive: 0xffb347, emissiveIntensity: 1.4 });
+  const chim = new THREE.Mesh(new RoundedBoxGeometry(0.9, 2.4, 0.9, 2, 0.1), matte(0xffffff, { map: slot('rock', stoneTex(0xa86a5a)) })); chim.position.set(2.2, 5.6, -0.8); cot.add(chim);
+  const winMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
   for (const wx of [-1.9, 1.9]) {
     const w = new THREE.Mesh(new RoundedBoxGeometry(1.2, 1.1, 0.2, 2, 0.08), winMat); w.position.set(wx, 2.3, 2.78); cot.add(w);
     const frame = new THREE.Mesh(new RoundedBoxGeometry(1.45, 1.35, 0.15, 2, 0.06), M.woodDark); frame.position.set(wx, 2.3, 2.72); cot.add(frame);
@@ -231,11 +234,11 @@ export function createDressing(world, scene, env) {
     }
   });
 
-  // ---------------------------------------------------------------- footbridge over the creek at the far end
-  {
+  // ---------------------------------------------------------------- footbridge over the creek at the far end (only on maps with a creek)
+  if (CREEK_HALF > 0) {
     const bz = -hz - 1.3, span = CREEK_HALF * 2 + 2.6;
     const dTex = plankTex(0xa86a3a, 6, 31); dTex.center.set(0.5, 0.5); dTex.rotation = Math.PI / 2; dTex.repeat.set(1, 2);
-    const deck = new THREE.Mesh(new RoundedBoxGeometry(span, 0.2, 2.4, 2, 0.06), new THREE.MeshStandardMaterial({ map: dTex, roughness: 0.75 }));
+    const deck = new THREE.Mesh(new RoundedBoxGeometry(span, 0.2, 2.4, 2, 0.06), new THREE.MeshLambertMaterial({ map: dTex }));
     deck.position.set(0, 0.42, bz); world.add(shadowy(deck));
     for (const sz of [-1, 1]) {
       const beam = new THREE.Mesh(new RoundedBoxGeometry(span + 0.2, 0.3, 0.22, 2, 0.06), M.woodDark); beam.position.set(0, 0.28, bz + sz * 1.15); world.add(shadowy(beam));
@@ -282,24 +285,30 @@ export function createDressing(world, scene, env) {
   });
 
   // ---------------------------------------------------------------- clouds and mountains
-  const cloudTex = makeCloudTexture();
+  const cloudTex = makeCloudTexture(), clouds = [];
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2 + rng() * 0.3, r = 200 + rng() * 60;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, transparent: true, depthWrite: false, fog: false, opacity: 0.95 }));
     sp.position.set(Math.cos(a) * r, 45 + rng() * 55, Math.sin(a) * r - 40); sp.scale.set(70 + rng() * 50, 30 + rng() * 15, 1);
-    scene.add(sp);
+    scene.add(sp); clouds.push(sp);
   }
-  const mMat = [8, 9, 10].map((sd) => new THREE.MeshStandardMaterial({ color: 0xffffff, map: mountainTex(sd), roughness: 1, fog: false }));
-  for (let i = 0; i < 11; i++) {
-    const x = -230 + i * 46 + (rng() - 0.5) * 20, z = -170 - rng() * 40, h = 40 + rng() * 45, r = 38 + rng() * 18;
-    const mg = new THREE.ConeGeometry(r, h, 28, 6, true), mp = mg.attributes.position, ph = rng() * 6;
-    for (let k = 0; k < mp.count; k++) {
-      const vx = mp.getX(k), vz = mp.getZ(k), an = Math.atan2(vz, vx), ry = (mp.getY(k) + h / 2) / h;
-      const f = 1 + (0.16 * Math.sin(an * 3 + ph) + 0.08 * Math.sin(an * 7 + ph * 2)) * (1 - ry * 0.7);
-      mp.setX(k, vx * f); mp.setZ(k, vz * f); mp.setY(k, mp.getY(k) + Math.sin(an * 5 + ph) * h * 0.03 * ry);
-    }
-    mg.computeVertexNormals();
-    const m = new THREE.Mesh(mg, mMat[i % 3]); m.position.set(x, h / 2 - 3, z); m.rotation.y = rng() * 6; scene.add(m);
+  // backdrop strips on big cylinders around the arena: painted placeholders until the real images arrive
+  const backdrop = (tex, R, H, y0, reps, order, name) => {
+    tex.repeat.x = reps;
+    tex.userData.onImage = (img) => { tex.repeat.x = Math.max(1, Math.round((Math.PI * 2 * R) / (H * (img.width / img.height)))); };
+    slot(name, tex);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(R, R, H, 96, 1, true), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.02, side: THREE.BackSide, fog: false, depthWrite: false }));
+    m.position.set(0, y0 + H / 2, -20); m.renderOrder = order; scene.add(m); return m;
+  };
+  backdrop(mountainStripTex(), 300, 95, -10, 3, -3, 'mountains');
+  backdrop(forestStripTex(), 165, 26, -3, 6, -2, 'forest');
+  // a full sky panorama replaces the gradient and cloud sprites once tex/sky is supplied
+  {
+    const tex = new THREE.CanvasTexture(document.createElement('canvas')); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = THREE.RepeatWrapping;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(390, 390, 330, 64, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
+    m.position.set(0, 120, -20); m.renderOrder = -4; m.visible = false; scene.add(m);
+    tex.userData.onImage = () => { m.visible = true; for (const c of clouds) c.visible = false; };
+    slot('sky', tex);
   }
 
   // ---------------------------------------------------------------- twinkling glints on snow and ice
