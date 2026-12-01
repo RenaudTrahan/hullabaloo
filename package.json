@@ -1,0 +1,23 @@
+{
+  "name": "hullabaloo",
+  "version": "1.0.0",
+  "description": "Hullabaloo: online party minigames with friends",
+  "scripts": {
+    "build": "node tools/build.js",
+    "dev": "node tools/build.js --dev",
+    "sim": "node tools/simstats.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "peerjs": "^1.5.4",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "peer": "^1.0.2"
+  },
+  "type": "module",
+  "private": true
+}
