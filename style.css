@@ -144,7 +144,8 @@ kbd { display: inline-block; min-width: 26px; text-align: center; font-family: i
 @keyframes pop { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
 /* ---------------------------------------------------------------- HUD */
-#hud { position: absolute; top: 10px; left: 0; right: 0; display: flex; justify-content: center; align-items: flex-start; gap: 14px; pointer-events: none; padding: 0 70px; }
+#hud { position: absolute; top: 10px; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; pointer-events: none; padding: 0 126px 0 12px; }
+@media (min-width: 900px) { #hud .tpanel, #hud .clock { transform: scale(0.88); transform-origin: top center; } }
 .tpanel { background: linear-gradient(var(--tc), var(--tcd)); border: 4px solid var(--ink); border-radius: 22px; padding: 4px 12px 8px; box-shadow: 0 5px 0 var(--ink); min-width: 170px; }
 .t0 { --tc: #6aa6ff; --tcd: #2d5fc4; } .t1 { --tc: #ffad6e; --tcd: #d4631f; }
 .tpanel .tname { font-size: 15px; }
@@ -211,7 +212,7 @@ kbd { display: inline-block; min-width: 26px; text-align: center; font-family: i
 @media (max-width: 760px) {
   .teams { flex-direction: column; }
   .vs { font-size: 24px; }
-  #hud { padding: 0 6px; gap: 6px; top: 6px; }
+  #hud { padding: 0 6px; gap: 6px; top: 6px; justify-content: center; }
   .tpanel { min-width: 0; padding: 2px 8px 6px; }
   .tpanel .tname { font-size: 12px; }
   .hits { font-size: 28px; min-width: 28px; }

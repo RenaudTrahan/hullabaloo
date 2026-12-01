@@ -21,6 +21,14 @@ export function createFx(scene) {
   smesh.frustumCulled = false;
   scene.add(smesh);
 
+  // expanding ground rings for impacts
+  const ringGeo = new THREE.RingGeometry(0.78, 1, 40); ringGeo.rotateX(-Math.PI / 2);
+  const rings = Array.from({ length: 8 }, () => { const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xdce8fa, transparent: true, depthWrite: false })); m.visible = false; scene.add(m); return { m, t: 1, max: 1, size: 1 }; });
+  let ringI = 0;
+  function ring(x, z, { color = 0xdce8fa, size = 1.4, life = 0.35, y = 0.06 } = {}) {
+    const r = rings[ringI++ % rings.length];
+    r.m.position.set(x, y, z); r.m.material.color.set(color); r.t = 0; r.max = life; r.size = size; r.m.visible = true;
+  }
   const parts = [], sparks = [];
   const dummy = new THREE.Object3D(), col = new THREE.Color();
 
@@ -43,6 +51,12 @@ export function createFx(scene) {
   }
 
   function update(dt, camera) {
+    for (const r of rings) {
+      if (!r.m.visible) continue;
+      r.t += dt; const k = r.t / r.max;
+      if (k >= 1) { r.m.visible = false; continue; }
+      r.m.scale.setScalar(0.2 + k * r.size); r.m.material.opacity = 0.85 * (1 - k);
+    }
     let n = 0;
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
@@ -84,7 +98,7 @@ export function createFx(scene) {
 
   function clear() { parts.length = 0; sparks.length = 0; }
 
-  return { burst, sparkle, update, clear };
+  return { burst, sparkle, ring, update, clear };
 }
 
 function sparkTexture() {
