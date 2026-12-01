@@ -7,10 +7,10 @@ import { createCritter } from '../critter.js';
 import { createFx } from '../fx.js';
 import { createPost } from '../post.js';
 import { createDressing } from './dressing.js';
-import { woodTex, snowBlockTex, pineTex, barkTex, createAO, snowballTex, podiumTex, stoneTex, bermGeometry } from '../paint.js';
+import { woodTex, snowBlockTex, stoneTex as rockTex, pineTex, barkTex, createAO, snowballTex, podiumTex, stoneTex, bermGeometry } from '../paint.js';
 import { sfx } from '../audio.js';
 import { slot } from '../texslots.js';
-import { heightAt, gradAt, gullyZ, hillK, GULLY, HILL, BELL, ICE_SEG_LEN } from './terrain.js';
+import { heightAt, gradAt, gullyZ, topK, GULLY, TIERS, BELL, ICE_SEG_LEN, GULLY_SIDE } from './terrain.js';
 
 export const TEAMS = [
   { name: 'Blizzards', color: 0x2f6bff, css: '#2f6bff', dark: '#1b3fb0' },
@@ -76,13 +76,15 @@ export function createView(canvas, labelRoot) {
   const snowTex = slot('snow', makeSnowTexture());
   const MAT = {
     snow: new THREE.MeshLambertMaterial({ color: 0xffffff, map: snowTex, vertexColors: true }),
-    berm: new THREE.MeshLambertMaterial({ color: 0xffffff, map: (() => { const t = snowTex.clone(); t.repeat.set(0.45, 0.5); t.needsUpdate = true; t.userData = { onImage: () => t.repeat.set(0.9, 1.0) }; return slot('snow', t); })(), vertexColors: true }),
+    berm: new THREE.MeshLambertMaterial({ color: new THREE.Color(1.3, 1.3, 1.3), map: (() => { const t = snowTex.clone(); t.repeat.set(0.45, 0.5); t.needsUpdate = true; t.userData = { onImage: () => { t.repeat.set(0.9, 1.0); MAT.berm.color.setRGB(1.58, 1.48, 1.3); } }; return slot('snow', t); })(), vertexColors: true }),
     bank: new THREE.MeshLambertMaterial({ color: 0xe9f0fc }),
-    brick: new THREE.MeshLambertMaterial({ color: 0xffffff, map: slot('fortbricks', snowBlockTex()) }),
+    rock: new THREE.MeshLambertMaterial({ color: new THREE.Color(1.2, 1.2, 1.2), vertexColors: true, map: slot('rock', rockTex(0x8e93a6)) }),
+    // a photo of a whole brick wall: each block shows roughly one brick of it
+    brick: new THREE.MeshLambertMaterial({ color: 0xffffff, map: (() => { const t = slot('fortbricks', snowBlockTex()); t.userData.onImage = () => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.34, 0.24); t.offset.set(0.31, 0.51); }; return t; })() }),
     ball: new THREE.MeshLambertMaterial({ color: 0xe2e9f7, map: snowballTex() }),
     trunk: new THREE.MeshLambertMaterial({ color: 0xffffff, map: slot('bark', barkTex()) }),
     pine: [3, 6].map((sd) => new THREE.MeshLambertMaterial({ color: 0xffffff, map: pineTex(sd), alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide })),
-    ice: new THREE.MeshPhongMaterial({ color: 0xd2e8f8, map: (() => { const t = slot('ice', makeIceTexture()); t.userData.onImage = () => t.repeat.set(1, 7.5); return t; })(), shininess: 40, specular: 0x3a4a5a }),
+    ice: new THREE.MeshPhongMaterial({ color: 0xd2e8f8, map: (() => { const t = slot('ice', makeIceTexture()); t.userData.onImage = () => t.repeat.set(1, 11); return t; })(), shininess: 40, specular: 0x3a4a5a }),
     water: new THREE.MeshPhongMaterial({ color: 0x2c74c9, shininess: 60, specular: 0x445566 }),
     bed: new THREE.MeshLambertMaterial({ color: 0x1c4f9a }),
     gold: new THREE.MeshPhongMaterial({ color: 0xffcc33, shininess: 60, specular: 0x886622 }),
@@ -104,9 +106,8 @@ export function createView(canvas, labelRoot) {
     vc.setHex(0xf2f6ff).lerp(cMid, Math.min(1, edge * 1.6)).lerp(cEdge, Math.max(0, edge - 0.45) / 0.55);
     if (!inArena) vc.setHex(0xe6eefb);
     // sunlit hilltop, blue-grey gully banks
-    const hk = hillK(x, z);
-    if (hk < 1) vc.lerp(cTop, (1 - hk) * 0.45);
-    if (Math.abs(x) < GULLY.x0 + GULLY.fade) for (const sg of [-1, 1]) {
+    vc.lerp(cTop, Math.min(1, heightAt(x, z) / (TIERS[0].h + TIERS[1].h)) * 0.45); // terraces catch more sun
+    if (Math.abs(x) < GULLY.x0 + GULLY.fade) for (const sg of [GULLY_SIDE]) {
       const d = Math.abs(z - gullyZ(x, sg));
       if (d < GULLY.half + 0.6) vc.lerp(cBank, Math.min(1, (GULLY.half + 0.6 - d) / 1.4) * 0.5 * Math.min(1, (GULLY.x0 + GULLY.fade - Math.abs(x)) / GULLY.fade));
     }
@@ -120,11 +121,11 @@ export function createView(canvas, labelRoot) {
     const fx = Math.min(1, Math.max(0, (GULLY.ice + 0.3 - Math.abs(x)) / 0.3));
     if (fx <= 0) return 0;
     let u = 0;
-    for (const sg of [-1, 1]) { const d = Math.abs(z - gullyZ(x, sg)); u = Math.max(u, Math.min(1, Math.max(0, (GULLY.flat + 0.1 - d) / 0.15))); }
+    for (const sg of [GULLY_SIDE]) { const d = Math.abs(z - gullyZ(x, sg)); u = Math.max(u, Math.min(1, Math.max(0, (GULLY.flat + 0.1 - d) / 0.15))); }
     return 0.6 * u * fx;
   }
-  function groundMesh(w, h, nx, nz, yAt) {
-    const geo = new THREE.PlaneGeometry(w, h, nx, nz); geo.rotateX(-Math.PI / 2);
+  function groundMesh(w, h, nx, nz, yAt, mat = MAT.snow, rocky = false, oz = 0) {
+    const geo = new THREE.PlaneGeometry(w, h, nx, nz); geo.rotateX(-Math.PI / 2); geo.translate(0, 0, oz);
     const pos = geo.attributes.position, uv = geo.attributes.uv, cols = [];
     for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, yAt(x, z)); uv.setXY(i, x / 5, -z / 5); }
     geo.computeVertexNormals();
@@ -137,10 +138,35 @@ export function createView(canvas, labelRoot) {
       cols.push(vc.r, vc.g, vc.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    const m = new THREE.Mesh(geo, MAT.snow); m.receiveShadow = true; world.add(m); return m;
+    if (!rocky) { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; world.add(m); return m; }
+    // cliff faces get the rock texture: split steep triangles into a second material group with side-on UVs
+    const flat = geo.toNonIndexed(), P = flat.attributes.position.array, C = flat.attributes.color.array, U = flat.attributes.uv.array, N = flat.attributes.normal.array;
+    const tri = P.length / 9, out = { p: [[], []], c: [[], []], u: [[], []], n: [[], []] };
+    for (let t = 0; t < tri; t++) {
+      const ny = (N[t * 9 + 1] + N[t * 9 + 4] + N[t * 9 + 7]) / 3, nxs = Math.abs(N[t * 9] + N[t * 9 + 3] + N[t * 9 + 6]), nzs = Math.abs(N[t * 9 + 2] + N[t * 9 + 5] + N[t * 9 + 8]);
+      const g = ny < 0.6 ? 1 : 0;
+      for (let v = 0; v < 3; v++) {
+        const o = t * 9 + v * 3, x = P[o], y = P[o + 1], z = P[o + 2];
+        out.p[g].push(x, y, z); out.n[g].push(N[o], N[o + 1], N[o + 2]);
+        if (g) { out.u[g].push((nxs > nzs ? z : x) / 3.2, y / 3.2); out.c[g].push(C[o] * 0.5 + 0.5, C[o + 1] * 0.5 + 0.5, C[o + 2] * 0.5 + 0.5); }
+        else { out.u[g].push(U[t * 6 + v * 2], U[t * 6 + v * 2 + 1]); out.c[g].push(C[o], C[o + 1], C[o + 2]); }
+      }
+    }
+    const g2 = new THREE.BufferGeometry(), cat = (k) => new THREE.Float32BufferAttribute([...out[k][0], ...out[k][1]], k === 'u' ? 2 : 3);
+    g2.setAttribute('position', cat('p')); g2.setAttribute('normal', cat('n')); g2.setAttribute('uv', cat('u')); g2.setAttribute('color', cat('c'));
+    const n0 = out.p[0].length / 3; g2.addGroup(0, n0, 0); g2.addGroup(n0, out.p[1].length / 3, 1);
+    const m = new THREE.Mesh(g2, [mat, MAT.rock]); m.receiveShadow = true; world.add(m); return m;
   }
-  groundMesh(360, 260, 220, 170, (x, z) => (Math.abs(x) < AX - 1.6 && Math.abs(z) < AZ - 1.6 ? -2.5 : groundY(x, z)));
-  groundMesh(AX * 2, AZ * 2, Math.round(AX * 8), Math.round(AZ * 8), (x, z) => heightAt(x, z) - underIce(x, z));
+  // the play area gets the trampled snow (boot prints), everything around it soft snow
+  // photo snow is mid-grey; lift it back to bright snow (Lambert colours above 1 brighten the map)
+  // the photos are also quite blue, and the baked shading adds blue again, so warm them back to near-white snow
+  snowTex.userData.onImage = () => { snowTex.repeat.set(0.45, 0.45); MAT.snow.color.setRGB(1.6, 1.5, 1.3); }; // big soft tiles far away so the repeat doesn't show
+  const arenaMat = MAT.snow.clone(); arenaMat.map = slot('trampled', snowTex.clone()); arenaMat.map.repeat.set(1, 1); arenaMat.map.needsUpdate = true;
+  arenaMat.map.userData = { onImage: () => arenaMat.color.setRGB(1.75, 1.62, 1.4) };
+  const NEAR = 16; // trampled snow carries on toward the camera so no material seam shows in the foreground
+  groundMesh(360, 260, 220, 170, (x, z) => (Math.abs(x) < AX - 1.6 && z > -AZ + 1.6 && z < AZ + NEAR - 1.6 ? -2.5 : groundY(x, z)));
+  groundMesh(AX * 2, AZ * 2, Math.round(AX * 8), Math.round(AZ * 8), (x, z) => heightAt(x, z) - underIce(x, z), arenaMat, true);
+  groundMesh(AX * 2, NEAR, Math.round(AX * 2), NEAR * 2, groundY, arenaMat, false, AZ + NEAR / 2);
   snowTex.repeat.set(1, 1);
 
   // icy gully floors: one ribbon per segment, following the gully's curve, with water underneath
@@ -157,7 +183,7 @@ export function createView(canvas, labelRoot) {
   }
   const crackTex = makeCrackTexture();
   const ice = [];
-  for (const sg of [-1, 1]) for (let k = 0; k < 3; k++) {
+  for (const sg of [GULLY_SIDE]) for (let k = 0; k < 3; k++) {
     const x0 = -GULLY.ice + ICE_SEG_LEN * k, x1 = x0 + ICE_SEG_LEN, xc = (x0 + x1) / 2, zc = gullyZ(xc, sg), yc = heightAt(xc, zc);
     const m = new THREE.Mesh(ribbon(sg, x0 + 0.02, x1 - 0.02, GULLY.flat + 0.12, 0.035, (x) => -(x + GULLY.ice) / 24), MAT.ice); m.receiveShadow = true; world.add(m);
     const water = new THREE.Mesh(ribbon(sg, x0, x1, GULLY.flat + 0.05, -0.3, (x) => x / 8), MAT.water); world.add(water);
@@ -191,11 +217,11 @@ export function createView(canvas, labelRoot) {
   }
   // deep powder that piles on the hilltop after the bell rings
   const powder = (() => {
-    const rx = HILL.rx * BELL.powderR, rz = HILL.rz * BELL.powderR, geo = new THREE.CircleGeometry(1, 48, 0, Math.PI * 2);
+    const T = TIERS[1], rx = T.rx * 0.78, rz = T.rz * 0.72, geo = new THREE.CircleGeometry(1, 48, 0, Math.PI * 2);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
-      const ux = pos.getX(i), uz = pos.getZ(i), r = Math.hypot(ux, uz), x = ux * rx, z = uz * rz;
+      const ux = pos.getX(i), uz = pos.getZ(i), r = Math.hypot(ux, uz), x = T.cx + ux * rx, z = T.cz + uz * rz;
       pos.setXYZ(i, x, heightAt(x, z) + 0.02 + (1 - r * r) * (0.3 + 0.08 * Math.sin(x * 2.1) * Math.cos(z * 2.7)), z);
     }
     geo.computeVertexNormals();
@@ -227,8 +253,20 @@ export function createView(canvas, labelRoot) {
     g.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     return g;
   }
+  function boulder(t) {
+    const g = new THREE.Group(); g.position.set(t.x, 0, t.z);
+    const geo = new THREE.DodecahedronGeometry(1, 1), p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = 1 + 0.12 * Math.sin(x * 5 + z * 3) * Math.cos(y * 4); p.setXYZ(i, x * f, y * f, z * f); }
+    geo.computeVertexNormals();
+    const cols = []; for (let i = 0; i < p.count; i++) cols.push(1, 1, 1); geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    const r = new THREE.Mesh(geo, MAT.rock); r.scale.set(t.r * 1.25, t.h * 0.75, t.r * 1.1); r.position.y = t.h * 0.42; r.rotation.y = t.x; g.add(r);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), MAT.bank); cap.scale.set(t.r * 1.05, t.h * 0.22, t.r * 0.95); cap.position.y = t.h * 0.86; g.add(cap);
+    g.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    return g;
+  }
   const fieldTrees = TREES.map((t) => {
-    const g = pine(t.x, t.z, 0.82), mats = [];
+    const g = t.rock ? boulder(t) : pine(t.x, t.z, 0.82), mats = [];
+    g.position.y = heightAt(t.x, t.z);
     g.traverse((m) => { if (m.isMesh) { m.material = m.material.clone(); mats.push(m.material); } });
     world.add(g); return { t, mats, k: 1 };
   });
@@ -254,7 +292,7 @@ export function createView(canvas, labelRoot) {
   }
   const ao = createAO(world);
   for (const t of TREES) ao.add(t.x, t.z, 2.0, 2.0, 0.5);
-  const dressing = createDressing(world, scene, { ARENA, CREEK_HALF, TEAMS, isMobile, groundY, ao });
+  const dressing = createDressing(world, scene, { ARENA, CREEK_HALF, TEAMS, isMobile, groundY, ao, wild: true });
 
   // ---------------------------------------------------------------- forts & flags
   const brickGeo = new RoundedBoxGeometry(1.5, 0.98, 1.05, 3, 0.2);
@@ -718,7 +756,8 @@ export function createView(canvas, labelRoot) {
       cx = Math.max(-ARENA.hx - 2 + visHalf, Math.min(ARENA.hx + 2 - visHalf, cx)); if (visHalf > ARENA.hx + 2) cx = 0;
       cz = Math.max(-ARENA.hz + 3, Math.min(ARENA.hz - 5, cz)) - 1.8; // bias away from the near fence
       zoomD = zoomD ? lerp(zoomD, d, Math.min(1, dt * 1.5)) : d;
-      look = new THREE.Vector3(cx, 0.8, cz + 0.5);
+      let hs = 0, hn = 0; if (snap) for (const p of snap.players) if (p.stunKind !== 3) { hs += heightAt(p.x, p.z); hn++; }
+      look = new THREE.Vector3(cx, 0.8 + (hn ? (hs / hn) * 0.5 : 0), cz + 0.5);
       pos = new THREE.Vector3(look.x, look.y + Math.sin(elev) * zoomD, look.z + Math.cos(elev) * zoomD);
       // era framing: aim above the field so it sits in the lower part of the frame and the sky shows on top
       look.y += zoomD * Math.tan(Math.max(0, elev - PITCH));
@@ -749,7 +788,7 @@ export function createView(canvas, labelRoot) {
       const show = camMode === 'game' && p.stunKind !== 3 && !snap.over;
       e.label.style.display = show ? '' : 'none';
       if (!show) return;
-      proj.set(e.x, 1.75 * CRIT_SCALE + (p.stunKind === 2 ? 0.5 : 0), e.z).project(camera);
+      proj.set(e.x, heightAt(e.x, e.z) + 1.75 * CRIT_SCALE + (p.stunKind === 2 ? 0.5 : 0), e.z).project(camera);
       e.label.style.transform = `translate(${((proj.x + 1) / 2) * w}px, ${((1 - proj.y) / 2) * h}px) translate(-50%, -100%)`;
       const txt = p.name || (p.isBot ? 'CPU' : 'P' + (i + 1));
       if (e.label.textContent !== txt) e.label.textContent = txt;

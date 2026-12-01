@@ -8,12 +8,13 @@ const G = 20;
 const PR = 0.6; // player radius
 const SLOT_R = 0.72;
 export const SHIELD_BRICKS = 7; // flag is shielded while its fort has more bricks than this
-import { heightAt, gradAt, onIce, iceSeg, hillK, ICE_SEGS, BELL } from './terrain.js';
+import { heightAt, gradAt, onIce, iceSeg, topK, level, rampsUpTo, ICE_SEGS, BELL, CLIFF } from './terrain.js';
 export { ICE_SEGS };
 export const CREEK_HALF = 0; // Lookout Hill has no central creek (kept for the dressing's layout maths)
 
 export const TREES = [
-  { x: -14.6, z: -9.6, r: 0.7 }, { x: 14.6, z: -9.6, r: 0.7 },
+  { x: -14.6, z: -9.6, r: 0.7, h: 4.5 }, { x: 14.6, z: -9.6, r: 0.7, h: 4.5 },
+  { x: -8.4, z: -3.2, r: 0.85, h: 1.4, rock: true }, { x: 8.4, z: -3.2, r: 0.85, h: 1.4, rock: true }, // boulders on the middle terrace
 ];
 
 export function fortLayout(team) {
@@ -247,7 +248,7 @@ export function createSim(players, opts = {}) {
     const sp = Math.hypot(p.vx, p.vz);
     // slopes: downhill is faster and grows the ball faster, uphill the opposite; powder slows you but packs snow fast
     const [gx, gz] = gradAt(p.x, p.z);
-    const powder = S.powder > 0 && hillK(p.x, p.z) < BELL.powderR;
+    const powder = S.powder > 0 && topK(p.x, p.z) > 0.6;
     const vs = sp > 0.3 ? (gx * p.vx + gz * p.vz) / sp : 0;
     const growK = clamp(1 - 1.0 * vs, 0.5, 1.5) * (powder ? 2 : 1);
     if (p.carry) {
@@ -281,7 +282,15 @@ export function createSim(players, opts = {}) {
   }
 
   function move(p, dt) {
-    p.x += p.vx * dt; p.z += p.vz * dt;
+    // cliffs: you can't walk up anything steeper than a ramp, but you can always drop down
+    const h0 = heightAt(p.x, p.z), steep = (x, z) => { const d = Math.hypot(x - p.x, z - p.z); return d > 1e-5 && (heightAt(x, z) - h0) / d > CLIFF.climb; };
+    let nx = p.x + p.vx * dt, nz = p.z + p.vz * dt;
+    if (steep(nx, nz)) {
+      if (!steep(nx, p.z)) { nz = p.z; p.vz *= 0.3; }
+      else if (!steep(p.x, nz)) { nx = p.x; p.vx *= 0.3; }
+      else { nx = p.x; nz = p.z; p.vx *= 0.2; p.vz *= 0.2; }
+    }
+    p.x = nx; p.z = nz;
     // bounds
     if (p.x < -ARENA.hx + PR) { p.x = -ARENA.hx + PR; p.vx = Math.max(0, p.vx); }
     if (p.x > ARENA.hx - PR) { p.x = ARENA.hx - PR; p.vx = Math.min(0, p.vx); }
@@ -352,7 +361,7 @@ export function createSim(players, opts = {}) {
       }
     }
     for (const tr of TREES) {
-      if (b.y < 4.5 && dist2(tr.x, tr.z, b.x, b.z) < (tr.r + b.r) ** 2) { ev('splat', { x: b.x, y: b.y, z: b.z, kind: b.kind, tree: 1 }); return false; }
+      if (b.y < heightAt(tr.x, tr.z) + tr.h && dist2(tr.x, tr.z, b.x, b.z) < (tr.r + b.r) ** 2) { ev('splat', { x: b.x, y: b.y, z: b.z, kind: b.kind, tree: 1 }); return false; }
     }
     // flags
     const enemy = 1 - b.team, fl = FORTS[enemy].flag;
@@ -431,7 +440,18 @@ export function createSim(players, opts = {}) {
     const noise = (1 - skill) * 0.35;
 
     function steer(tx, tz, slow) {
-      const p = me(), dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+      const p = me();
+      // climbing to a higher terrace: head for the nearest ramp first
+      const myL = level(p.x, p.z), toL = level(tx, tz);
+      if (toL > myL) {
+        let best = null, bd = Infinity;
+        for (const r of rampsUpTo(myL + 1)) { const d = Math.hypot(r.foot[0] - p.x, r.foot[1] - p.z) + Math.hypot(r.top[0] - tx, r.top[1] - tz); if (d < bd) { bd = d; best = r; } }
+        if (best) {
+          const onRamp = Math.hypot(best.foot[0] - p.x, best.foot[1] - p.z) < 1.2 || Math.hypot(best.top[0] - p.x, best.top[1] - p.z) < Math.hypot(best.top[0] - best.foot[0], best.top[1] - best.foot[1]);
+          [tx, tz] = onRamp ? best.top : best.foot;
+        }
+      }
+      const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
       if (d < 0.4) return { x: 0, y: 0 };
       const k = slow ? Math.min(1, d / 3) : 1;
       return { x: (dx / d) * k, y: (dz / d) * k };

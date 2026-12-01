@@ -32,170 +32,175 @@ export function createDressing(world, scene, env) {
   };
   const shadowy = (o, cast = true) => { o.traverse((m) => { if (m.isMesh) { m.castShadow = cast; m.receiveShadow = true; } }); return o; };
 
-  // ---------------------------------------------------------------- fences with rope
-  const fenceX = hx + 2.5, fenceZ = hz + 2.6;
-  const postGeo = new THREE.CylinderGeometry(0.13, 0.15, 1.3, 10);
-  const capGeo = new THREE.SphereGeometry(0.17, 12, 8);
-  const posts = [];
-  for (let x = -fenceX; x <= fenceX + 0.01; x += 3) { if (Math.abs(x) > CREEK_HALF + 1) { posts.push([x, -fenceZ]); posts.push([x, fenceZ]); } }
-  for (let z = -fenceZ + 3; z <= fenceZ - 2.9; z += 3) { posts.push([-fenceX, z]); posts.push([fenceX, z]); }
-  const postMesh = new THREE.InstancedMesh(postGeo, M.wood, posts.length);
-  const capMesh = new THREE.InstancedMesh(capGeo, M.wood, posts.length);
-  const d = new THREE.Object3D();
-  posts.forEach(([x, z], i) => {
-    d.position.set(x, 0.65, z); d.rotation.set((rng() - 0.5) * 0.08, 0, (rng() - 0.5) * 0.08); d.scale.set(1, 1, 1); d.updateMatrix(); postMesh.setMatrixAt(i, d.matrix);
-    d.position.set(x, 1.32, z); d.updateMatrix(); capMesh.setMatrixAt(i, d.matrix);
-    ao.add(x, z, 0.45, 0.45, 0.35);
-  });
-  postMesh.castShadow = capMesh.castShadow = true;
-  world.add(postMesh, capMesh);
-  function rope(a, b, y, sag, mat, r = 0.04) {
-    const pts = [];
-    for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push(new THREE.Vector3(a[0] + (b[0] - a[0]) * t, y - Math.sin(t * Math.PI) * sag, a[1] + (b[1] - a[1]) * t)); }
-    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, r, 5), mat);
-    world.add(m); return pts;
-  }
-  const sides = [
-    [[-fenceX, -fenceZ], [-CREEK_HALF - 1.5, -fenceZ]], [[CREEK_HALF + 1.5, -fenceZ], [fenceX, -fenceZ]],
-    [[-fenceX, fenceZ], [-CREEK_HALF - 1.5, fenceZ]], [[CREEK_HALF + 1.5, fenceZ], [fenceX, fenceZ]],
-    [[-fenceX, -fenceZ], [-fenceX, fenceZ]], [[fenceX, -fenceZ], [fenceX, fenceZ]],
-  ];
-  for (const [a, b] of sides) {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / 3));
-    for (let k = 0; k < n; k++) {
-      const p = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n], q = [a[0] + ((b[0] - a[0]) * (k + 1)) / n, a[1] + ((b[1] - a[1]) * (k + 1)) / n];
-      rope(p, q, 1.05, 0.18, M.rope, 0.035);
-    }
-  }
-
-  // ---------------------------------------------------------------- striped poles + pennant strings
-  const stripeTex = (col) => {
-    const c = document.createElement('canvas'); c.width = 64; c.height = 256; const g = c.getContext('2d');
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 256);
-    g.fillStyle = col; for (let i = -2; i < 10; i++) { g.beginPath(); g.moveTo(0, i * 32); g.lineTo(64, i * 32 - 24); g.lineTo(64, i * 32 - 8); g.lineTo(0, i * 32 + 16); g.fill(); }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 2); return t;
-  };
-  const poleMats = TEAMS.map((t) => glossy(0xffffff, { map: stripeTex(t.css), roughness: 0.3 }));
-  const tallPoles = [];
-  for (const z of [-fenceZ - 0.2]) for (const x of [-fenceX, -hx * 0.5, -CREEK_HALF - 1.6, CREEK_HALF + 1.6, hx * 0.5, fenceX]) tallPoles.push([x, z]); // far side only: nothing tall between the low camera and the field
-  const poleGeo = new THREE.CylinderGeometry(0.16, 0.18, 4.4, 14);
-  for (const [x, z] of tallPoles) {
-    const t = x < 0 ? 0 : 1;
-    const p = new THREE.Mesh(poleGeo, poleMats[t]); p.position.set(x, 2.2, z); world.add(shadowy(p));
-    ao.add(x, z, 0.6, 0.6, 0.4);
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), M.gold); ball.position.set(x, 4.5, z); world.add(ball);
-  }
-  // pennants: left half in blue + white, right half in orange + white
-  const triGeo = new THREE.BufferGeometry();
-  triGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.32, 0, 0, 0.32, 0, 0, 0, -0.62, 0], 3));
-  triGeo.computeVertexNormals();
-  const flags = [];
-  for (const z of [-fenceZ - 0.2]) {
-    const xs = tallPoles.filter((p) => p[1] === z).map((p) => p[0]).sort((a, b) => a - b);
-    for (let k = 0; k < xs.length - 1; k++) {
-      if (xs[k] < 0 && xs[k + 1] > 0) continue; // no string over the creek
-      const pts = rope([xs[k], z], [xs[k + 1], z], 4.1, 0.6, M.rope, 0.025);
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const n = Math.round(Math.abs(xs[k + 1] - xs[k]) / 0.8);
-      for (let j = 1; j < n; j++) { const pt = curve.getPoint(j / n); flags.push({ x: pt.x, y: pt.y, z, t: xs[k] < 0 ? 0 : 1, j, ph: rng() * 6 }); }
-    }
-  }
-  const flagMats = [0, 1].map((t) => new THREE.MeshLambertMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide }));
-  const flagWhite = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-  const flagMeshes = [flagMats[0], flagMats[1], flagWhite].map((m) => { const im = new THREE.InstancedMesh(triGeo, m, flags.length); im.count = 0; im.castShadow = true; world.add(im); return im; });
-  const flagIdx = flags.map((f) => (f.j % 2 ? f.t : 2));
-  function updateFlags(time) {
-    const counts = [0, 0, 0];
-    flags.forEach((f, i) => {
-      const k = flagIdx[i], im = flagMeshes[k];
-      d.position.set(f.x, f.y, f.z); d.rotation.set(Math.sin(time * 3 + f.ph) * 0.35, 0, 0); d.scale.set(1, 1, 1); d.updateMatrix();
-      im.setMatrixAt(counts[k]++, d.matrix);
-    });
-    flagMeshes.forEach((im, k) => { im.count = counts[k]; im.instanceMatrix.needsUpdate = true; });
-  }
-  updaters.push((dt, time) => updateFlags(time));
-
-  // ---------------------------------------------------------------- bleachers + spectators (far side)
-  const bleachZ = -fenceZ - 3.2;
-  const benchTex = slot('planks', plankTex(0xc07a3e, 3, 2)); benchTex.repeat.set(4, 1);
-  const benchMat = glossy(0xffffff, { map: benchTex, roughness: 0.5, clearcoat: 0.3 });
-  for (const side of [-1, 1]) {
-    const cx = side * (hx * 0.5 + 0.6), w = hx - CREEK_HALF - 2.4;
-    for (let r = 0; r < 3; r++) {
-      const b = new THREE.Mesh(new RoundedBoxGeometry(w, 0.7 + r * 0.7, 1.3, 2, 0.15), benchMat);
-      b.position.set(cx, (0.7 + r * 0.7) / 2, bleachZ - r * 1.3); world.add(shadowy(b));
-    }
-    // team-colour skirt along the front
-    ao.add(cx, bleachZ - 1.2, (hx - CREEK_HALF - 2.4) / 2 + 0.8, 3.0, 0.45);
-    const skirt = new THREE.Mesh(new RoundedBoxGeometry(w + 0.2, 0.5, 0.12, 2, 0.05), glossy(TEAMS[side < 0 ? 0 : 1].color));
-    skirt.position.set(cx, 0.32, bleachZ + 0.7); world.add(skirt);
-  }
-  const SPEC_COLORS = [0xe8312e, 0x2e7bea, 0xffd020, 0x3bbe4a, 0xb05cf0, 0xff7ab8, 0xff9a2e, 0x35d0c8];
-  const specs = [];
-  for (const side of [-1, 1]) for (let r = 0; r < 3; r++) {
-    const w = hx - CREEK_HALF - 3.4, n = isMobile ? 5 : 7;
-    for (let k = 0; k < n; k++) {
-      const x = side * (hx * 0.5 + 0.6) - w / 2 + (w * (k + 0.5)) / n + (rng() - 0.5) * 0.5;
-      specs.push({ x, y: 0.7 + r * 0.7, z: bleachZ - r * 1.3, s: 0.47 + rng() * 0.13, col: SPEC_COLORS[(rng() * SPEC_COLORS.length) | 0], ph: rng() * 6, jump: 0, team: side < 0 ? 0 : 1 });
-    }
-  }
+  // a stadium (fences, pennants, bleachers with a crowd, banner arch) only for maps that want one;
+  // Lookout Hill is a wild meadow
+  const specs = [], archParts = []; let cheerT = 0;
   const sphere = new THREE.SphereGeometry(1, 20, 14);
-  const specBody = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length);
-  const specEyeW = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff }), specs.length * 2);
-  const specEyeP = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0x1a1f3a }), specs.length * 2);
-  const specHand = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length * 2);
-  const col = new THREE.Color();
-  const crowdTint = new THREE.Color(0xc4ccde);
-  specs.forEach((s, i) => { col.setHex(s.col); { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; col.lerp(new THREE.Color(l, l, l), 0.4).multiply(crowdTint); } specBody.setColorAt(i, col); specHand.setColorAt(i * 2, col); specHand.setColorAt(i * 2 + 1, col); });
-  specBody.castShadow = true; specHand.castShadow = true;
-  for (const m of [specBody, specEyeW, specEyeP, specHand]) { m.frustumCulled = false; world.add(m); }
-  let cheerT = 0;
-  function updateSpecs(dt, time) {
-    cheerT = Math.max(0, cheerT - dt);
-    specs.forEach((s, i) => {
-      if (s.jump > 0) s.jump = Math.max(0, s.jump - dt * 2.2);
-      const excited = cheerT > 0;
-      const hop = s.jump > 0 ? Math.sin(s.jump * Math.PI) * 0.7 : Math.abs(Math.sin(time * (excited ? 9 : 2.2) + s.ph)) * (excited ? 0.25 : 0.04);
-      const y = s.y + s.s * 0.95 + hop, sq = 1 + Math.sin(time * 4.4 + s.ph) * 0.03;
-      d.rotation.set(0, Math.sin(time * 0.7 + s.ph) * 0.25, 0);
-      d.position.set(s.x, y, s.z); d.scale.set(s.s * sq, s.s / sq, s.s * sq); d.updateMatrix(); specBody.setMatrixAt(i, d.matrix);
-      const yaw = d.rotation.y;
-      for (const e of [-1, 1]) {
-        const ex = s.x + Math.cos(yaw) * e * s.s * 0.33 + Math.sin(yaw) * s.s * 0.82, ez = s.z - Math.sin(yaw) * e * s.s * 0.33 + Math.cos(yaw) * s.s * 0.82;
-        d.rotation.set(0, 0, 0);
-        d.position.set(ex, y + s.s * 0.18, ez); d.scale.set(s.s * 0.2, s.s * 0.26, s.s * 0.12); d.updateMatrix(); specEyeW.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
-        d.position.set(ex, y + s.s * 0.16, ez + s.s * 0.08); d.scale.set(s.s * 0.11, s.s * 0.15, s.s * 0.08); d.updateMatrix(); specEyeP.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
-        const arm = excited || s.jump > 0 ? 0.9 + Math.abs(Math.sin(time * 10 + s.ph + e)) * 0.4 : -0.1;
-        d.position.set(s.x + e * s.s * 1.0, y + arm * s.s, s.z + s.s * 0.2); d.scale.setScalar(s.s * 0.24); d.updateMatrix(); specHand.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
-      }
-      if (!excited && s.jump <= 0 && rng() < dt * 0.05) s.jump = 1;
+  const archZ = -(hz + 2.6) - 3.2 - 4.6; // far-side landmark line (arch, presents)
+  if (!env.wild) {
+    // ---------------------------------------------------------------- fences with rope
+    const fenceX = hx + 2.5, fenceZ = hz + 2.6;
+    const postGeo = new THREE.CylinderGeometry(0.13, 0.15, 1.3, 10);
+    const capGeo = new THREE.SphereGeometry(0.17, 12, 8);
+    const posts = [];
+    for (let x = -fenceX; x <= fenceX + 0.01; x += 3) { if (Math.abs(x) > CREEK_HALF + 1) { posts.push([x, -fenceZ]); posts.push([x, fenceZ]); } }
+    for (let z = -fenceZ + 3; z <= fenceZ - 2.9; z += 3) { posts.push([-fenceX, z]); posts.push([fenceX, z]); }
+    const postMesh = new THREE.InstancedMesh(postGeo, M.wood, posts.length);
+    const capMesh = new THREE.InstancedMesh(capGeo, M.wood, posts.length);
+    const d = new THREE.Object3D();
+    posts.forEach(([x, z], i) => {
+      d.position.set(x, 0.65, z); d.rotation.set((rng() - 0.5) * 0.08, 0, (rng() - 0.5) * 0.08); d.scale.set(1, 1, 1); d.updateMatrix(); postMesh.setMatrixAt(i, d.matrix);
+      d.position.set(x, 1.32, z); d.updateMatrix(); capMesh.setMatrixAt(i, d.matrix);
+      ao.add(x, z, 0.45, 0.45, 0.35);
     });
-    for (const m of [specBody, specEyeW, specEyeP, specHand]) m.instanceMatrix.needsUpdate = true;
-  }
-  updaters.push(updateSpecs);
+    postMesh.castShadow = capMesh.castShadow = true;
+    world.add(postMesh, capMesh);
+    function rope(a, b, y, sag, mat, r = 0.04) {
+      const pts = [];
+      for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push(new THREE.Vector3(a[0] + (b[0] - a[0]) * t, y - Math.sin(t * Math.PI) * sag, a[1] + (b[1] - a[1]) * t)); }
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, r, 5), mat);
+      world.add(m); return pts;
+    }
+    const sides = [
+      [[-fenceX, -fenceZ], [-CREEK_HALF - 1.5, -fenceZ]], [[CREEK_HALF + 1.5, -fenceZ], [fenceX, -fenceZ]],
+      [[-fenceX, fenceZ], [-CREEK_HALF - 1.5, fenceZ]], [[CREEK_HALF + 1.5, fenceZ], [fenceX, fenceZ]],
+      [[-fenceX, -fenceZ], [-fenceX, fenceZ]], [[fenceX, -fenceZ], [fenceX, fenceZ]],
+    ];
+    for (const [a, b] of sides) {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / 3));
+      for (let k = 0; k < n; k++) {
+        const p = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n], q = [a[0] + ((b[0] - a[0]) * (k + 1)) / n, a[1] + ((b[1] - a[1]) * (k + 1)) / n];
+        rope(p, q, 1.05, 0.18, M.rope, 0.035);
+      }
+    }
 
-  // ---------------------------------------------------------------- banner arch with an original logo
-  const archZ = bleachZ - 4.6;
-  const logo = document.createElement('canvas'); logo.width = 1024; logo.height = 192;
-  {
-    const g = logo.getContext('2d');
-    const grd = g.createLinearGradient(0, 0, 0, 192); grd.addColorStop(0, '#ff5a5f'); grd.addColorStop(1, '#d63048');
-    g.fillStyle = grd; roundRect(g, 6, 6, 1012, 180, 60); g.fill();
-    g.lineWidth = 10; g.strokeStyle = '#ffffff'; roundRect(g, 18, 18, 988, 156, 50); g.stroke();
-    let fs = 116; g.textAlign = 'center'; g.textBaseline = 'middle';
-    do { g.font = `bold ${fs}px Fredoka, "Trebuchet MS", sans-serif`; fs -= 4; } while (g.measureText('SNOWBOUND SIEGE').width > 900 && fs > 40);
-    g.lineWidth = 16; g.strokeStyle = '#1b1440'; g.strokeText('SNOWBOUND SIEGE', 512, 102);
-    g.fillStyle = '#ffe066'; g.fillText('SNOWBOUND SIEGE', 512, 102);
-  }
-  const logoTex = new THREE.CanvasTexture(logo); logoTex.colorSpace = THREE.SRGBColorSpace; logoTex.anisotropy = 4;
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 2.1), new THREE.MeshBasicMaterial({ map: logoTex, transparent: true }));
-  sign.position.set(0, 5.1, archZ); world.add(sign);
-  const archParts = [sign];
-  for (const s of [-1, 1]) {
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 6.2, 16), poleMats[s < 0 ? 0 : 1]); tower.position.set(s * 6.2, 3.1, archZ); world.add(shadowy(tower));
-    const top = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.4, 16), glossy(TEAMS[s < 0 ? 0 : 1].color)); top.position.set(s * 6.2, 6.85, archZ); world.add(top);
-    const tb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), M.gold); tb.position.set(s * 6.2, 7.65, archZ); world.add(tb);
-    archParts.push(tower, top, tb);
+    // ---------------------------------------------------------------- striped poles + pennant strings
+    const stripeTex = (col) => {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 256; const g = c.getContext('2d');
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 256);
+      g.fillStyle = col; for (let i = -2; i < 10; i++) { g.beginPath(); g.moveTo(0, i * 32); g.lineTo(64, i * 32 - 24); g.lineTo(64, i * 32 - 8); g.lineTo(0, i * 32 + 16); g.fill(); }
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 2); return t;
+    };
+    const poleMats = TEAMS.map((t) => glossy(0xffffff, { map: stripeTex(t.css), roughness: 0.3 }));
+    const tallPoles = [];
+    for (const z of [-fenceZ - 0.2]) for (const x of [-fenceX, -hx * 0.5, -CREEK_HALF - 1.6, CREEK_HALF + 1.6, hx * 0.5, fenceX]) tallPoles.push([x, z]); // far side only: nothing tall between the low camera and the field
+    const poleGeo = new THREE.CylinderGeometry(0.16, 0.18, 4.4, 14);
+    for (const [x, z] of tallPoles) {
+      const t = x < 0 ? 0 : 1;
+      const p = new THREE.Mesh(poleGeo, poleMats[t]); p.position.set(x, 2.2, z); world.add(shadowy(p));
+      ao.add(x, z, 0.6, 0.6, 0.4);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), M.gold); ball.position.set(x, 4.5, z); world.add(ball);
+    }
+    // pennants: left half in blue + white, right half in orange + white
+    const triGeo = new THREE.BufferGeometry();
+    triGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.32, 0, 0, 0.32, 0, 0, 0, -0.62, 0], 3));
+    triGeo.computeVertexNormals();
+    const flags = [];
+    for (const z of [-fenceZ - 0.2]) {
+      const xs = tallPoles.filter((p) => p[1] === z).map((p) => p[0]).sort((a, b) => a - b);
+      for (let k = 0; k < xs.length - 1; k++) {
+        if (xs[k] < 0 && xs[k + 1] > 0) continue; // no string over the creek
+        const pts = rope([xs[k], z], [xs[k + 1], z], 4.1, 0.6, M.rope, 0.025);
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const n = Math.round(Math.abs(xs[k + 1] - xs[k]) / 0.8);
+        for (let j = 1; j < n; j++) { const pt = curve.getPoint(j / n); flags.push({ x: pt.x, y: pt.y, z, t: xs[k] < 0 ? 0 : 1, j, ph: rng() * 6 }); }
+      }
+    }
+    const flagMats = [0, 1].map((t) => new THREE.MeshLambertMaterial({ color: TEAMS[t].color, side: THREE.DoubleSide }));
+    const flagWhite = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const flagMeshes = [flagMats[0], flagMats[1], flagWhite].map((m) => { const im = new THREE.InstancedMesh(triGeo, m, flags.length); im.count = 0; im.castShadow = true; world.add(im); return im; });
+    const flagIdx = flags.map((f) => (f.j % 2 ? f.t : 2));
+    function updateFlags(time) {
+      const counts = [0, 0, 0];
+      flags.forEach((f, i) => {
+        const k = flagIdx[i], im = flagMeshes[k];
+        d.position.set(f.x, f.y, f.z); d.rotation.set(Math.sin(time * 3 + f.ph) * 0.35, 0, 0); d.scale.set(1, 1, 1); d.updateMatrix();
+        im.setMatrixAt(counts[k]++, d.matrix);
+      });
+      flagMeshes.forEach((im, k) => { im.count = counts[k]; im.instanceMatrix.needsUpdate = true; });
+    }
+    updaters.push((dt, time) => updateFlags(time));
+
+    // ---------------------------------------------------------------- bleachers + spectators (far side)
+    const bleachZ = -fenceZ - 3.2;
+    const benchTex = slot('planks', plankTex(0xc07a3e, 3, 2)); benchTex.userData.onImage = () => benchTex.repeat.set(4, 0.5); benchTex.repeat.set(4, 1);
+    const benchMat = glossy(0xffffff, { map: benchTex, roughness: 0.5, clearcoat: 0.3 });
+    for (const side of [-1, 1]) {
+      const cx = side * (hx * 0.5 + 0.6), w = hx - CREEK_HALF - 2.4;
+      for (let r = 0; r < 3; r++) {
+        const b = new THREE.Mesh(new RoundedBoxGeometry(w, 0.7 + r * 0.7, 1.3, 2, 0.15), benchMat);
+        b.position.set(cx, (0.7 + r * 0.7) / 2, bleachZ - r * 1.3); world.add(shadowy(b));
+      }
+      // team-colour skirt along the front
+      ao.add(cx, bleachZ - 1.2, (hx - CREEK_HALF - 2.4) / 2 + 0.8, 3.0, 0.45);
+      const skirt = new THREE.Mesh(new RoundedBoxGeometry(w + 0.2, 0.5, 0.12, 2, 0.05), glossy(TEAMS[side < 0 ? 0 : 1].color));
+      skirt.position.set(cx, 0.32, bleachZ + 0.7); world.add(skirt);
+    }
+    const SPEC_COLORS = [0xe8312e, 0x2e7bea, 0xffd020, 0x3bbe4a, 0xb05cf0, 0xff7ab8, 0xff9a2e, 0x35d0c8];
+    for (const side of [-1, 1]) for (let r = 0; r < 3; r++) {
+      const w = hx - CREEK_HALF - 3.4, n = isMobile ? 5 : 7;
+      for (let k = 0; k < n; k++) {
+        const x = side * (hx * 0.5 + 0.6) - w / 2 + (w * (k + 0.5)) / n + (rng() - 0.5) * 0.5;
+        specs.push({ x, y: 0.7 + r * 0.7, z: bleachZ - r * 1.3, s: 0.47 + rng() * 0.13, col: SPEC_COLORS[(rng() * SPEC_COLORS.length) | 0], ph: rng() * 6, jump: 0, team: side < 0 ? 0 : 1 });
+      }
+    }
+
+    const specBody = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length);
+    const specEyeW = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff }), specs.length * 2);
+    const specEyeP = new THREE.InstancedMesh(sphere, new THREE.MeshBasicMaterial({ color: 0x1a1f3a }), specs.length * 2);
+    const specHand = new THREE.InstancedMesh(sphere, new THREE.MeshPhongMaterial({ shininess: 20, specular: 0x202028 }), specs.length * 2);
+    const col = new THREE.Color();
+    const crowdTint = new THREE.Color(0xc4ccde);
+    specs.forEach((s, i) => { col.setHex(s.col); { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; col.lerp(new THREE.Color(l, l, l), 0.4).multiply(crowdTint); } specBody.setColorAt(i, col); specHand.setColorAt(i * 2, col); specHand.setColorAt(i * 2 + 1, col); });
+    specBody.castShadow = true; specHand.castShadow = true;
+    for (const m of [specBody, specEyeW, specEyeP, specHand]) { m.frustumCulled = false; world.add(m); }
+    function updateSpecs(dt, time) {
+      cheerT = Math.max(0, cheerT - dt);
+      specs.forEach((s, i) => {
+        if (s.jump > 0) s.jump = Math.max(0, s.jump - dt * 2.2);
+        const excited = cheerT > 0;
+        const hop = s.jump > 0 ? Math.sin(s.jump * Math.PI) * 0.7 : Math.abs(Math.sin(time * (excited ? 9 : 2.2) + s.ph)) * (excited ? 0.25 : 0.04);
+        const y = s.y + s.s * 0.95 + hop, sq = 1 + Math.sin(time * 4.4 + s.ph) * 0.03;
+        d.rotation.set(0, Math.sin(time * 0.7 + s.ph) * 0.25, 0);
+        d.position.set(s.x, y, s.z); d.scale.set(s.s * sq, s.s / sq, s.s * sq); d.updateMatrix(); specBody.setMatrixAt(i, d.matrix);
+        const yaw = d.rotation.y;
+        for (const e of [-1, 1]) {
+          const ex = s.x + Math.cos(yaw) * e * s.s * 0.33 + Math.sin(yaw) * s.s * 0.82, ez = s.z - Math.sin(yaw) * e * s.s * 0.33 + Math.cos(yaw) * s.s * 0.82;
+          d.rotation.set(0, 0, 0);
+          d.position.set(ex, y + s.s * 0.18, ez); d.scale.set(s.s * 0.2, s.s * 0.26, s.s * 0.12); d.updateMatrix(); specEyeW.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
+          d.position.set(ex, y + s.s * 0.16, ez + s.s * 0.08); d.scale.set(s.s * 0.11, s.s * 0.15, s.s * 0.08); d.updateMatrix(); specEyeP.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
+          const arm = excited || s.jump > 0 ? 0.9 + Math.abs(Math.sin(time * 10 + s.ph + e)) * 0.4 : -0.1;
+          d.position.set(s.x + e * s.s * 1.0, y + arm * s.s, s.z + s.s * 0.2); d.scale.setScalar(s.s * 0.24); d.updateMatrix(); specHand.setMatrixAt(i * 2 + (e > 0 ? 1 : 0), d.matrix);
+        }
+        if (!excited && s.jump <= 0 && rng() < dt * 0.05) s.jump = 1;
+      });
+      for (const m of [specBody, specEyeW, specEyeP, specHand]) m.instanceMatrix.needsUpdate = true;
+    }
+    updaters.push(updateSpecs);
+
+    // ---------------------------------------------------------------- banner arch with an original logo
+
+    const logo = document.createElement('canvas'); logo.width = 1024; logo.height = 192;
+    {
+      const g = logo.getContext('2d');
+      const grd = g.createLinearGradient(0, 0, 0, 192); grd.addColorStop(0, '#ff5a5f'); grd.addColorStop(1, '#d63048');
+      g.fillStyle = grd; roundRect(g, 6, 6, 1012, 180, 60); g.fill();
+      g.lineWidth = 10; g.strokeStyle = '#ffffff'; roundRect(g, 18, 18, 988, 156, 50); g.stroke();
+      let fs = 116; g.textAlign = 'center'; g.textBaseline = 'middle';
+      do { g.font = `bold ${fs}px Fredoka, "Trebuchet MS", sans-serif`; fs -= 4; } while (g.measureText('SNOWBOUND SIEGE').width > 900 && fs > 40);
+      g.lineWidth = 16; g.strokeStyle = '#1b1440'; g.strokeText('SNOWBOUND SIEGE', 512, 102);
+      g.fillStyle = '#ffe066'; g.fillText('SNOWBOUND SIEGE', 512, 102);
+    }
+    const logoTex = new THREE.CanvasTexture(logo); logoTex.colorSpace = THREE.SRGBColorSpace; logoTex.anisotropy = 4;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 2.1), new THREE.MeshBasicMaterial({ map: logoTex, transparent: true }));
+    sign.position.set(0, 5.1, archZ); world.add(sign);
+    archParts.push(sign);
+    for (const s of [-1, 1]) {
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 6.2, 16), poleMats[s < 0 ? 0 : 1]); tower.position.set(s * 6.2, 3.1, archZ); world.add(shadowy(tower));
+      const top = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.4, 16), glossy(TEAMS[s < 0 ? 0 : 1].color)); top.position.set(s * 6.2, 6.85, archZ); world.add(top);
+      const tb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), M.gold); tb.position.set(s * 6.2, 7.65, archZ); world.add(tb);
+      archParts.push(tower, top, tb);
+    }
   }
 
   // ---------------------------------------------------------------- cottage (far left) with lit window and chimney smoke
